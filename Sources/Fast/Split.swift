@@ -678,6 +678,9 @@ extension Browser {
         }
         leave(pair, keeping: keep) { [self] in
             pairs.removeAll { $0 == pair || ($0.first == pair.first && $0.second == pair.second) }
+            if activeID != keep, let tab = tabs.first(where: { $0.id == keep }) {
+                select(tab)
+            }
         }
     }
 

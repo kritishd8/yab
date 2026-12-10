@@ -221,15 +221,19 @@ struct SplitPinTests {
         #expect(browser.tabs.contains { $0 === left } && browser.tabs.contains { $0 === right })
     }
 
-    /// ⌥-clicking either half takes that page out of the pair and leaves it
-    /// in front.
-    @Test(arguments: [false, true]) func optionClickingEitherHalfSeparatesAndKeepsIt(_ chooseRight: Bool) async throws {
+    /// ⌥-clicking either half of an inactive pair takes that page out and
+    /// brings it in front of an unrelated page.
+    @Test(arguments: [false, true]) func optionClickingEitherHalfOfAnInactivePairSeparatesAndKeepsIt(_ chooseRight: Bool) async throws {
         let (browser, id) = window()
         defer { forget(id) }
         let left = browser.open(page, foreground: true)
         let right = browser.open(docs, foreground: false)
         browser.split(right, with: left)
         browser.settleNow()
+        let unrelated = browser.open(URL(string: "https://example.test/unrelated")!, foreground: true)
+        browser.settleNow()
+        #expect(browser.active === unrelated)
+        #expect(browser.stagePair == nil)
 
         browser.splitClick(chooseRight ? right : left)
         try await settle(browser)
