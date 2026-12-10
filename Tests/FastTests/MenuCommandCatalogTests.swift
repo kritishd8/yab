@@ -181,7 +181,10 @@ struct MenuCommandCatalogTests {
 
             let image = URL(string: "https://images.example.test/photo.jpg")!
             tab.pointedImage = (image, ProcessInfo.processInfo.systemUptime)
-            tab.googleLensContextImage = (image, ProcessInfo.processInfo.systemUptime)
+            #expect(tab.recordGoogleLensContextMenu(hasImage: true) == image)
+            #expect(tab.recordGoogleLensContextMenu(hasImage: false) == nil)
+            #expect(tab.googleLensImageForCommand == nil)
+            #expect(tab.recordGoogleLensContextMenu(hasImage: true) == image)
             browser.prefs.googleLensImages = false
             #expect(!Command.searchImageWithGoogleLens.available(in: browser))
             browser.prefs.googleLensImages = true
@@ -191,6 +194,14 @@ struct MenuCommandCatalogTests {
                 #expect(Command.searchImageWithGoogleLens.matchesExactly(name, in: browser))
                 #expect(Command.searchImageWithGoogleLens.score(name) == 4)
             }
+
+            let guest = Tab(bench: true)
+            #expect(guest.recordGoogleLensContextMenu(image) == image)
+            tab.recordGoogleLensContextMenu(nil)
+            #expect(!Command.searchImageWithGoogleLens.available(in: browser))
+            #expect(Command.searchImageWithGoogleLens.available(in: browser, contextTab: guest))
+            #expect(guest.googleLensImageForCommand == image)
+            #expect(tab.recordGoogleLensContextMenu(hasImage: true) == image)
 
             let historyURL = URL(string: "https://history.example.test/search-image-with-google-lens")!
             browser.history = History([Visit(url: historyURL.absoluteString, key: Address.pretty(historyURL),
@@ -208,7 +219,7 @@ struct MenuCommandCatalogTests {
                 }
             }
             tab.pointedImage = nil
-            tab.googleLensContextImage = nil
+            tab.recordGoogleLensContextMenu(hasImage: false)
             #expect(!Command.searchImageWithGoogleLens.available(in: browser))
         }
     }

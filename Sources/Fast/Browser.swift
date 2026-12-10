@@ -8126,6 +8126,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 LinkWindow.all.first { $0.tab === guest }?.copyPage(markdown: command == .copyMarkdownLink)
             } else if let guest, command == .duplicate {
                 duplicate(guest)
+            } else if let guest, command == .searchImageWithGoogleLens {
+                command.run(in: self, contextTab: guest)
             } else {
                 command.run(in: self)
                 teachKeys(of: command)

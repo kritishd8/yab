@@ -52,6 +52,23 @@ extension Tab {
               ImageAct.googleLensURL(for: image.url) != nil else { return nil }
         return image.url
     }
+
+    /// Records the right-click context, including clearing it when the next
+    /// WebKit menu is for text, a link, or another non-image target.
+    @discardableResult
+    func recordGoogleLensContextMenu(hasImage: Bool) -> URL? {
+        recordGoogleLensContextMenu(hasImage ? recentGoogleLensImage : nil)
+    }
+
+    @discardableResult
+    func recordGoogleLensContextMenu(_ image: URL?) -> URL? {
+        guard let image, ImageAct.googleLensURL(for: image) != nil else {
+            googleLensContextImage = nil
+            return nil
+        }
+        googleLensContextImage = (image, ProcessInfo.processInfo.systemUptime)
+        return image
+    }
 }
 
 final class ImageRelay: NSObject, PageScriptReceiving {

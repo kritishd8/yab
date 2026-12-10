@@ -791,7 +791,7 @@ enum Command: String, CaseIterable {
     /// Only what makes sense from here: nothing that acts on a page while
     /// there is no page under the field.
     @MainActor
-    func available(in browser: Browser) -> Bool {
+    func available(in browser: Browser, contextTab: Tab? = nil) -> Bool {
         if let entry = MenuCommands.entries[self] {
             guard MenuCommands.everyone.contains(self) || browser.prefs.menuCommands else { return false }
             // These routes belong to the browser window. A field raised by a
@@ -802,7 +802,7 @@ enum Command: String, CaseIterable {
         let page = browser.active.map { !$0.isBlank } ?? false
         switch self {
         case .searchImageWithGoogleLens:
-            let tab = browser.fieldGuest ?? browser.active
+            let tab = contextTab ?? browser.fieldGuest ?? browser.active
             return browser.prefs.googleLensImages && tab?.googleLensImageForCommand != nil
         case .pasteAndMatchStyle: return browser.query.pasteStyleTarget.canPaste(restoring: true)
         case .importYabPasswords: return browser.passwordImportRoute.available
@@ -892,11 +892,12 @@ enum Command: String, CaseIterable {
     }
 
     @MainActor
-    func run(in browser: Browser) {
-        guard available(in: browser) else { return }
+    func run(in browser: Browser, contextTab: Tab? = nil) {
+        guard available(in: browser, contextTab: contextTab) else { return }
         switch self {
         case .searchImageWithGoogleLens:
-            guard let tab = browser.fieldGuest ?? browser.active, let image = tab.googleLensImageForCommand else { return }
+            guard let tab = contextTab ?? browser.fieldGuest ?? browser.active,
+                  let image = tab.googleLensImageForCommand else { return }
             browser.imageAct(.lens, image, in: tab)
         case .pasteAndMatchStyle: browser.query.pasteStyleTarget.perform(restoring: true)
         case .newWindow: browser.newWindow()

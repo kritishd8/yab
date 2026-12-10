@@ -353,10 +353,10 @@ extension ChromiumPage {
         guard window != nil, let tab = navigationTab else { session.answer(nil); return }
         if context.media == ChromiumMenuContext.mediaImage, let image = context.source {
             tab.pointedImage = (image, ProcessInfo.processInfo.systemUptime)
-            tab.googleLensContextImage = (image, ProcessInfo.processInfo.systemUptime)
+            tab.recordGoogleLensContextMenu(image)
         } else {
             tab.pointedImage = nil
-            tab.googleLensContextImage = nil
+            tab.recordGoogleLensContextMenu(nil)
         }
         let rows = ChromiumMenuRow.rows(for: context, searchName: tab.onSearchName?(tab) ?? Engine.name,
                                         canGoBack: canGoBack, canGoForward: canGoForward, askable: !tab.shy,

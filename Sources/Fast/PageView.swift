@@ -592,7 +592,7 @@ final class PageView: QuietWebView, NSTextContent {
     /// Whether this page's pictures can be asked about: not a private tab's.
     var picturesAskable: (() -> Bool)?
     /// Whether this right-clicked web image may be sent to Google Lens.
-    var pictureLensSearchable: (() -> Bool)?
+    var pictureLensSearchable: ((Bool) -> Bool)?
     private var pictureText = ""
     private weak var wordsMenu: NSMenu?
     private var webImage: [String: (target: AnyObject?, action: Selector?, act: ImageAct)] = [:]
@@ -845,6 +845,8 @@ final class PageView: QuietWebView, NSTextContent {
     private func imagesHere(_ menu: NSMenu, with event: NSEvent) {
         imageMenuFlags = event.modifierFlags
         webImage = [:]
+        let hasImage = menu.items.contains { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyImage" }
+        let lensAvailable = pictureLensSearchable?(hasImage) == true
         guard onImage != nil else { return }
         let rows: [(String, ImageAct)] = [
             ("WKMenuItemIdentifierOpenImageInNewWindow", .open),
@@ -874,7 +876,6 @@ final class PageView: QuietWebView, NSTextContent {
             // itself, with ⌘J's key, as More Commands… wears it.
             let rows = ["YabCopyImageAddress", "WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage", "WKMenuItemIdentifierLookUp"]
             let last = menu.items.lastIndex { rows.contains($0.identifier?.rawValue ?? "") } ?? copy + 1
-            let lensAvailable = pictureLensSearchable?() == true
             if lensAvailable {
                 let lens = NSMenuItem(title: "Search image with Google Lens", action: #selector(imageRow(_:)), keyEquivalent: "")
                 lens.target = self

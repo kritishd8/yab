@@ -2379,10 +2379,9 @@ final class Tab: ObservableObject, Identifiable, Relaying {
             self.onImageAct?(self, act, pointed.url, foreground)
             return true
         }
-        web.pictureLensSearchable = { [weak self] in
+        web.pictureLensSearchable = { [weak self] hasImage in
             guard let self else { return false }
-            let image = self.recentGoogleLensImage
-            self.googleLensContextImage = image.map { ($0, ProcessInfo.processInfo.systemUptime) }
+            let image = self.recordGoogleLensContextMenu(hasImage: hasImage)
             return self.onGoogleLensImages?() == true && image != nil
         }
         // The right-click's video, or the tab's own address where the tab
