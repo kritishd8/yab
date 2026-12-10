@@ -872,12 +872,7 @@ final class PageView: QuietWebView, NSTextContent {
             menu.insertItem(capture, at: copy + 1)
             // Ask About Image, after what WebKit and Yab do with the picture
             // itself, with ⌘J's key, as More Commands… wears it.
-            // WebKit adds these image analysis actions on its own. Keep the
-            // image menu focused on Yab's explicit Google Lens action.
-            for id in ["WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage", "WKMenuItemIdentifierLookUp"] {
-                if let item = menu.items.first(where: { $0.identifier?.rawValue == id }) { menu.removeItem(item) }
-            }
-            let rows = ["YabCopyImageAddress", "WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage"]
+            let rows = ["YabCopyImageAddress", "WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage", "WKMenuItemIdentifierLookUp"]
             let last = menu.items.lastIndex { rows.contains($0.identifier?.rawValue ?? "") } ?? copy + 1
             let lensAvailable = pictureLensSearchable?() == true
             if lensAvailable {
