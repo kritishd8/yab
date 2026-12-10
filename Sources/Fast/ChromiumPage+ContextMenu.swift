@@ -351,6 +351,13 @@ extension ChromiumPage {
         guard let context = ChromiumMenuContext(p) else { return }
         let session = ChromiumMenuSession(context: context, page: self)
         guard window != nil, let tab = navigationTab else { session.answer(nil); return }
+        if context.media == ChromiumMenuContext.mediaImage, let image = context.source {
+            tab.pointedImage = (image, ProcessInfo.processInfo.systemUptime)
+            tab.googleLensContextImage = (image, ProcessInfo.processInfo.systemUptime)
+        } else {
+            tab.pointedImage = nil
+            tab.googleLensContextImage = nil
+        }
         let rows = ChromiumMenuRow.rows(for: context, searchName: tab.onSearchName?(tab) ?? Engine.name,
                                         canGoBack: canGoBack, canGoForward: canGoForward, askable: !tab.shy,
                                         lensEnabled: tab.onGoogleLensImages?() == true,

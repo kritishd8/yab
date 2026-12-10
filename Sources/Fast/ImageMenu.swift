@@ -35,6 +35,25 @@ enum ImageAct: String {
     }
 }
 
+extension Tab {
+    /// The recent web image under the pointer when WebKit builds its menu.
+    var recentGoogleLensImage: URL? {
+        guard let pointedImage,
+              pointedImage.at >= ProcessInfo.processInfo.systemUptime - 2,
+              ImageAct.googleLensURL(for: pointedImage.url) != nil else { return nil }
+        return pointedImage.url
+    }
+
+    /// The image from the most recent context menu, available long enough to
+    /// open the Field and choose its matching command.
+    var googleLensImageForCommand: URL? {
+        guard let image = googleLensContextImage,
+              image.at >= ProcessInfo.processInfo.systemUptime - 60,
+              ImageAct.googleLensURL(for: image.url) != nil else { return nil }
+        return image.url
+    }
+}
+
 final class ImageRelay: NSObject, PageScriptReceiving {
     static let name = "yabImages"
 

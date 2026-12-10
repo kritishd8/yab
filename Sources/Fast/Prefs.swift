@@ -833,7 +833,13 @@ final class Preferences: ObservableObject, Relaying {
     /// Let image context menus send an image's web address to Google Lens.
     var googleLensImages: Bool {
         willSet { relay.send(\.googleLensImages, newValue) }
-        didSet { store.set(googleLensImages, forKey: "search.googleLensImages") }
+        didSet {
+            guard googleLensImages != oldValue else { return }
+            store.set(googleLensImages, forKey: "search.googleLensImages")
+            for browser in BrowserWindows.shared.browsers where browser.prefs !== self && browser.prefs.googleLensImages != googleLensImages {
+                browser.prefs.googleLensImages = googleLensImages
+            }
+        }
     }
     /// A results page of your own, with `%s` for the words, for Other….
     var engineCustom: String {
