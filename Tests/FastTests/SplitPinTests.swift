@@ -220,4 +220,22 @@ struct SplitPinTests {
         #expect(browser.pairs.isEmpty)
         #expect(browser.tabs.contains { $0 === left } && browser.tabs.contains { $0 === right })
     }
+
+    /// ⌥-clicking either half takes that page out of the pair and leaves it
+    /// in front.
+    @Test(arguments: [false, true]) func optionClickingEitherHalfSeparatesAndKeepsIt(_ chooseRight: Bool) async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let left = browser.open(page, foreground: true)
+        let right = browser.open(docs, foreground: false)
+        browser.split(right, with: left)
+        browser.settleNow()
+
+        browser.splitClick(chooseRight ? right : left)
+        try await settle(browser)
+
+        #expect(browser.pairs.isEmpty)
+        #expect(browser.active === (chooseRight ? right : left))
+        #expect(browser.tabs.contains { $0 === left } && browser.tabs.contains { $0 === right })
+    }
 }

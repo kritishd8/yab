@@ -851,11 +851,17 @@ extension Browser {
         return clicked == partner ? .open : .instead(partner)
     }
 
-    /// ⌥-click on a tab's row. A pin, a kept tab or one in a folder of yours
+    /// ⌥-click on a tab's row. On a half of a pair, it separates the pair
+    /// and keeps that half. A pin, a kept tab or one in a folder of yours
     /// stays where it is: a copy of its page goes in, as a drag does
     /// (`carried`). Where no pair can be made, it opens as a click would.
     func splitClick(_ tab: Tab) {
-        guard let current = active, splitFits, !Agents.shared.sealed(tab) else { return select(tab) }
+        if let pair = pair(of: tab.id) {
+            separate(pair, keeping: tab.id)
+            return
+        }
+        guard !Agents.shared.sealed(tab) else { return select(tab) }
+        guard let current = active, splitFits else { return select(tab) }
         switch Self.splitClick(clicked: tab.id, current: current.id, partner: pair(of: current.id)?.other(than: current.id)) {
         case .nothing:
             return
