@@ -743,7 +743,7 @@ struct SiteControlsButtonFace<S: InsettableShape>: View {
     var body: some View {
         if #available(macOS 26.0, *), !reduceTransparency {
             shape.fill(.regularMaterial)
-                .glassEffect(.regular, in: shape)
+                .overlay(Color.clear.glassEffect(.regular.interactive(), in: shape))
         } else {
             shape.fill(hovering ? Palette.hover : Palette.wash)
         }
