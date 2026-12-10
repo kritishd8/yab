@@ -242,4 +242,24 @@ struct SplitPinTests {
         #expect(browser.active === (chooseRight ? right : left))
         #expect(browser.tabs.contains { $0 === left } && browser.tabs.contains { $0 === right })
     }
+
+    /// ⌥-clicking an on-screen half keeps leave's scheduled transition
+    /// cleanup intact while focusing the chosen page.
+    @Test(arguments: [false, true]) func optionClickingEitherHalfOfAnActivePairFinishesLeavingIt(_ chooseRight: Bool) async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let left = browser.open(page, foreground: true)
+        let right = browser.open(docs, foreground: false)
+        browser.split(right, with: left)
+        browser.settleNow()
+
+        browser.splitClick(chooseRight ? right : left)
+        try await settle(browser)
+
+        #expect(browser.pairs.isEmpty)
+        #expect(browser.active === (chooseRight ? right : left))
+        #expect(browser.stagePair == nil)
+        #expect(browser.wide == nil)
+        #expect(!browser.splitting && !browser.splitBook.frozen)
+    }
 }

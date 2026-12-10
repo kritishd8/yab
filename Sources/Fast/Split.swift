@@ -676,11 +676,15 @@ extension Browser {
             select(home)
             return
         }
+        let onStage = stagePair?.contains(keep) == true
         leave(pair, keeping: keep) { [self] in
             pairs.removeAll { $0 == pair || ($0.first == pair.first && $0.second == pair.second) }
-            if activeID != keep, let tab = tabs.first(where: { $0.id == keep }) {
-                select(tab)
-            }
+        }
+        // The off-screen path leaves synchronously, so select after it has
+        // returned. Selecting inside leave's scheduled change would settle
+        // its pending transition before its own cleanup runs.
+        if !onStage, activeID != keep, let tab = tabs.first(where: { $0.id == keep }) {
+            select(tab)
         }
     }
 
