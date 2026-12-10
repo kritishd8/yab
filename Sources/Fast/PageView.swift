@@ -481,6 +481,7 @@ final class PageView: QuietWebView, NSTextContent {
         "WKMenuItemIdentifierCopyImage": "yab.copyframe.image",
         "WKMenuItemIdentifierRevealImage": "visual.intelligence",
         "WKMenuItemIdentifierCopySubject": "sticker",
+        "YabSearchImageWithGoogleLens": "viewfinder",
         "YabCopyText": "yab.copyframe.text",
         "YabAskAboutImage": "yab.chat.spark",
         "WKMenuItemIdentifierOpenMediaInNewWindow": "yab.video.out",
@@ -590,6 +591,8 @@ final class PageView: QuietWebView, NSTextContent {
     var onMailLink: ((CFTimeInterval) -> URL?)?
     /// Whether this page's pictures can be asked about: not a private tab's.
     var picturesAskable: (() -> Bool)?
+    /// Whether this right-clicked web image may be sent to Google Lens.
+    var pictureLensSearchable: (() -> Bool)?
     private var pictureText = ""
     private weak var wordsMenu: NSMenu?
     private var webImage: [String: (target: AnyObject?, action: Selector?, act: ImageAct)] = [:]
@@ -869,9 +872,22 @@ final class PageView: QuietWebView, NSTextContent {
             menu.insertItem(capture, at: copy + 1)
             // Ask About Image, after what WebKit and Yab do with the picture
             // itself, with ⌘J's key, as More Commands… wears it.
+            // WebKit adds these image analysis actions on its own. Keep the
+            // image menu focused on Yab's explicit Google Lens action.
+            for id in ["WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage", "WKMenuItemIdentifierLookUp"] {
+                if let item = menu.items.first(where: { $0.identifier?.rawValue == id }) { menu.removeItem(item) }
+            }
+            let rows = ["YabCopyImageAddress", "WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage"]
+            let last = menu.items.lastIndex { rows.contains($0.identifier?.rawValue ?? "") } ?? copy + 1
+            let lensAvailable = pictureLensSearchable?() == true
+            if lensAvailable {
+                let lens = NSMenuItem(title: "Search image with Google Lens", action: #selector(imageRow(_:)), keyEquivalent: "")
+                lens.target = self
+                lens.representedObject = ImageAct.lens.rawValue
+                lens.identifier = NSUserInterfaceItemIdentifier("YabSearchImageWithGoogleLens")
+                menu.insertItem(lens, at: last + 1)
+            }
             if picturesAskable?() == true {
-                let rows = ["YabCopyImageAddress", "WKMenuItemIdentifierCopySubject", "WKMenuItemIdentifierRevealImage"]
-                let last = menu.items.lastIndex { rows.contains($0.identifier?.rawValue ?? "") } ?? copy + 1
                 let key = Keymap.shared.keys(.agentAsk)
                 let ask = NSMenuItem(title: "Ask About Image", action: #selector(imageRow(_:)),
                                      keyEquivalent: key.map { $0.key.count == 1 ? $0.key : "" } ?? "")
@@ -879,7 +895,7 @@ final class PageView: QuietWebView, NSTextContent {
                 ask.target = self
                 ask.representedObject = ImageAct.ask.rawValue
                 ask.identifier = NSUserInterfaceItemIdentifier("YabAskAboutImage")
-                menu.insertItem(ask, at: last + 1)
+                menu.insertItem(ask, at: last + (lensAvailable ? 2 : 1))
             }
         }
     }

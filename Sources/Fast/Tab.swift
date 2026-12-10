@@ -1480,6 +1480,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     }
     /// One of those rows picked, for the picture.
     @ObservationIgnored var onImageAct: ((Tab, ImageAct, URL, Bool) -> Void)?
+    @ObservationIgnored var onGoogleLensImages: (() -> Bool)?
     @ObservationIgnored var onCapturePage: ((Tab) -> Void)?
     /// A picture's words put on the pasteboard from its menu.
     @ObservationIgnored var onPictureCopied: ((Tab) -> Void)?
@@ -2374,6 +2375,11 @@ final class Tab: ObservableObject, Identifiable, Relaying {
             guard let self, let pointed = self.pointedImage, pointed.at >= since - 1 else { return false }
             self.onImageAct?(self, act, pointed.url, foreground)
             return true
+        }
+        web.pictureLensSearchable = { [weak self] in
+            guard let self, self.onGoogleLensImages?() == true,
+                  let pointed = self.pointedImage, pointed.at >= ProcessInfo.processInfo.systemUptime - 2 else { return false }
+            return ImageAct.googleLensURL(for: pointed.url) != nil
         }
         // The right-click's video, or the tab's own address where the tab
         // is the video itself (a video opened in its own tab) and its page

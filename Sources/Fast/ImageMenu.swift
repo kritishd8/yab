@@ -21,7 +21,19 @@ import WebKit
 // was heard, a picture from a file:, WebKit's own row does it.
 
 /// A row of the picture's menu, done by Yab.
-enum ImageAct: String { case open, copy, download, address, ask, capture }
+enum ImageAct: String {
+    case open, copy, download, address, ask, capture, lens
+
+    /// Google Lens' upload-by-URL flow accepts web addresses. Passing the
+    /// image URL lets Google retrieve just that image, without sending the
+    /// page or its surrounding content.
+    static func googleLensURL(for image: URL) -> URL? {
+        guard ["http", "https"].contains(image.scheme?.lowercased() ?? ""),
+              var components = URLComponents(string: "https://lens.google.com/uploadbyurl") else { return nil }
+        components.queryItems = [URLQueryItem(name: "url", value: image.absoluteString)]
+        return components.url
+    }
+}
 
 final class ImageRelay: NSObject, PageScriptReceiving {
     static let name = "yabImages"
@@ -241,6 +253,9 @@ extension Browser {
             toaster.pop("Image address copied", mark: "link")
         case .ask:
             askAbout(url, on: tab)
+        case .lens:
+            guard let lens = ImageAct.googleLensURL(for: url) else { return }
+            openBeside(lens, from: tab, foreground: foreground)
         }
     }
 

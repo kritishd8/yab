@@ -830,6 +830,11 @@ final class Preferences: ObservableObject, Relaying {
         willSet { relay.send(\.searchSuggest, newValue) }
         didSet { store.set(searchSuggest, forKey: "search.suggest") }
     }
+    /// Let image context menus send an image's web address to Google Lens.
+    var googleLensImages: Bool {
+        willSet { relay.send(\.googleLensImages, newValue) }
+        didSet { store.set(googleLensImages, forKey: "search.googleLensImages") }
+    }
     /// A results page of your own, with `%s` for the words, for Other….
     var engineCustom: String {
         willSet { relay.send(\.engineCustom, newValue) }
@@ -1075,6 +1080,7 @@ final class Preferences: ObservableObject, Relaying {
         engine = Engine.current
         engineCustom = Engine.customTemplate
         searchSuggest = store.object(forKey: "search.suggest") as? Bool ?? true
+        googleLensImages = store.object(forKey: "search.googleLensImages") as? Bool ?? false
         let learn = store.object(forKey: "scopes.learn") as? Bool ?? true
         let recent = store.object(forKey: "scopes.recent") as? Bool ?? true
         siteLearn = learn
