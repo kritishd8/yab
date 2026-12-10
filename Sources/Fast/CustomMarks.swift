@@ -52,7 +52,15 @@ enum CustomMarks {
             let data: Data
             let suffix: String
             if isSVG {
-                guard let svg = try? Data(contentsOf: url), svg.count < 48_000 else { picked(nil); return }
+                guard let svg = try? Data(contentsOf: url) else { picked(nil); return }
+                guard svg.count < 48_000 else {
+                    picked(nil)
+                    MainActor.assumeIsolated {
+                        (BrowserWindows.shared.activeBrowser ?? Links.browser)?
+                            .announce("SVG icons must be under 48 KB to sync", mark: "exclamationmark.triangle")
+                    }
+                    return
+                }
                 data = svg
                 suffix = "svg"
             } else {
