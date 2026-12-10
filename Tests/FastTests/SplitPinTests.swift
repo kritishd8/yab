@@ -254,7 +254,14 @@ struct SplitPinTests {
         browser.settleNow()
 
         browser.splitClick(chooseRight ? right : left)
-        try await settle(browser)
+        // Let leave's dispatched change and cleanup run on their own. Calling
+        // settleNow here would clear a stale wide/frozen state and hide a
+        // missing cleanup. Its scheduled checks finish within two seconds.
+        for _ in 0..<80 {
+            if browser.pairs.isEmpty, browser.stagePair == nil, browser.wide == nil,
+               !browser.splitting, !browser.splitBook.frozen { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
 
         #expect(browser.pairs.isEmpty)
         #expect(browser.active === (chooseRight ? right : left))
