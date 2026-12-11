@@ -126,8 +126,16 @@ enum FieldWheel {
         if !gesture { heldPage = nil }
         guard let window = event.window,
               let browser = BrowserWindows.shared.browser(for: window),
-              browser.fieldShowing, browser.fieldGuest == nil,
-              let region = regions[ObjectIdentifier(browser)], region.window === window,
+              browser.fieldShowing, browser.fieldGuest == nil else { return event }
+        // The sidebar has its own scroll view. Preserve its normal hit-test
+        // path before routing an outside-card scroll to the webpage.
+        if let pages = ColumnPages.of(browser), pages.window === window,
+           let parent = pages.superview,
+           pages.bounds.contains(pages.convert(event.locationInWindow, from: nil)),
+           pages.hitTest(parent.convert(event.locationInWindow, from: nil)) != nil {
+            return event
+        }
+        guard let region = regions[ObjectIdentifier(browser)], region.window === window,
               !region.bounds.contains(event.locationInWindow) else { return event }
         if gesture, !startsGesture { return event }
         guard let tab = browser.active ?? browser.underTab,
