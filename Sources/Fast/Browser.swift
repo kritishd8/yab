@@ -2793,6 +2793,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         /// The page's own history when it went (Tab.history), so it comes
         /// back with Back still going back; nil starts from the address.
         var history: Any? = nil
+        /// A closed local note can be restored without loading a web page.
+        var note: String? = nil
 
         var label: String { title.isEmpty ? Address.pretty(url) : title }
 
@@ -3381,7 +3383,19 @@ final class Browser: NSObject, ObservableObject, Relaying {
             if index < keyed { tab.keptKey = entry.id.flatMap(UUID.init(uuidString:)) ?? UUID() }
             made[index] = tab.id
             prepare(tab)
-            tab.restore(url: url, title: entry.title)
+            if NotePage.matches(url), let text = entry.note {
+                installNote(TabNote(text: text), on: tab)
+            } else {
+                tab.restore(url: url, title: entry.title)
+            }
+            if let text = entry.attachedNote {
+                installAttachedNote(TabNote(text: text), on: tab)
+                tab.attachedNoteShown = entry.attachedNoteShown ?? false
+                tab.attachedNoteLeading = entry.attachedNoteLeading ?? false
+                if let share = entry.attachedNoteShare, share.isFinite {
+                    tab.attachedNoteShare = min(Pair.most, max(Pair.least, share))
+                }
+            }
             tab.pin = shared ? entry.pin ?? tab.monogram : entry.pin
             if shared { tab.everywhere = entry.id.flatMap(UUID.init(uuidString:)) ?? tab.id }
             tab.customMark = entry.customMark
@@ -3694,7 +3708,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// in it, so it is written at once when the address comes.
     private var rowShape: [String] {
         tabs.compactMap { tab in
-            guard !tab.shy, !tab.bench, let url = tab.pending ?? tab.address, Session.writes(url, pinned: tab.pin != nil) else { return nil }
+            guard !tab.shy, !tab.bench, let url = tab.pending ?? tab.address, (tab.note != nil || Session.writes(url, pinned: tab.pin != nil)) else { return nil }
             return "\(tab.id.uuidString)\(tab.kept ? "+" : "")\(tab.pin ?? "")"
         }
     }
@@ -3780,7 +3794,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // A sleeping tab holds its address in `pending`; asking for
         // it there too means a pin can never be written out of
         // existence by whatever its web view happens to be showing.
-        guard let url = tab.pending ?? tab.address, Session.writes(url, pinned: tab.pin != nil) else { return nil }
+        guard let url = tab.pending ?? tab.address, (tab.note != nil || Session.writes(url, pinned: tab.pin != nil)) else { return nil }
         // The one on screen is being looked at now.
         let seen = onScreen(tab.id) ? Date() : tab.touched
         let nest = tab.kept || tab.nest?.today == true ? tab.nest : nil
@@ -3795,7 +3809,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
                              folderLive: tab.kept ? nest?.live : nil, live: tab.kept ? tab.live : nil,
                              customMark: tab.customMark, folderMark: nest?.customMark, folderColor: nest?.color,
                              visits: tab.visits > 0 ? tab.visits : nil, id: id.uuidString, depth: tab.depth,
-                             home: mail ? nil : tab.home?.absoluteString, homeTitle: mail || tab.home == nil ? nil : tab.homeTitle, engine: tab.engineKind.rawValue)
+                             home: mail ? nil : tab.home?.absoluteString, homeTitle: mail || tab.home == nil ? nil : tab.homeTitle, engine: tab.engineKind.rawValue, note: tab.note?.saved,
+                             attachedNote: tab.attachedNote?.saved, attachedNoteShown: tab.attachedNote == nil ? nil : tab.attachedNoteShown,
+                             attachedNoteLeading: tab.attachedNote == nil ? nil : tab.attachedNoteLeading,
+                             attachedNoteShare: tab.attachedNote == nil ? nil : Double(tab.attachedNoteShare))
     }
 
     /// The row in a new order, or with a tab more, from Split.swift, which
@@ -4961,7 +4978,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let left = unkept.removeValue(forKey: tab.id)
             if !tab.shy, !agents.sealed(tab), let url = tab.address, !MailPage.isMail(url) {
                 gone.append(Ghost(url: url, title: tab.title, index: index, batch: batch, nest: left ?? tab.nest.flatMap { $0.today ? $0 : nil }, kept: left != nil,
-                                  keptAt: keptAt, history: tab.history))
+                                  keptAt: keptAt, history: tab.history, note: tab.note?.saved))
             }
             tab.close()
             row.remove(at: index)
@@ -5241,7 +5258,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
         refold(Array(zip(back, group)))
         for (tab, ghost) in zip(back, group) {
             bringStill(of: ghost, to: tab, intoEmpty: empty && tab === back.last)
-            tab.reopen(ghost)
+            if let text = ghost.note {
+                installNote(TabNote(text: text), on: tab)
+            } else {
+                tab.reopen(ghost)
+            }
         }
         rekeep(Array(zip(back, group)))
         guard let last = back.last else { return }
@@ -5265,7 +5286,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
         activeID = tab.id
         editing = false
         typed = ""
-        tab.reopen(ghost)
+        if let text = ghost.note {
+            installNote(TabNote(text: text), on: tab)
+        } else {
+            tab.reopen(ghost)
+        }
         rekeep([(tab, ghost)])
     }
 
@@ -5317,7 +5342,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
         for ghost in group {
             let tab = Tab(configuration: configuration(for: ghost.url))
             prepare(tab)
-            tab.restore(url: ghost.url, title: ghost.title, history: ghost.history)
+            if let text = ghost.note {
+                installNote(TabNote(text: text), on: tab)
+            } else {
+                tab.restore(url: ghost.url, title: ghost.title, history: ghost.history)
+            }
             tabs.insert(tab, at: min(max(ghost.index, keptEnd), tabs.count))
             back.append((tab, ghost))
         }
@@ -5382,7 +5411,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         guard !tab.shy, !Agents.shared.sealed(tab), let url = tab.address,
               !MailPage.isMail(url) else { return nil }
         let nest = left ?? tab.nest.flatMap { $0.today ? $0 : nil }
-        let ghost = Ghost(url: url, title: tab.title, index: index, batch: batch, nest: nest, kept: left != nil, keptAt: keptAt, history: tab.history)
+        let ghost = Ghost(url: url, title: tab.title, index: index, batch: batch, nest: nest, kept: left != nil, keptAt: keptAt, history: tab.history, note: tab.note?.saved)
         // Its last frame, for ⇧⌘T to show the page at once, as Arc does,
         // rather than white till it draws again: the last few closed only.
         PageStills.shared.rehome(tab.id, to: ghost.id)

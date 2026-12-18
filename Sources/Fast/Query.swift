@@ -198,7 +198,7 @@ final class Query: ObservableObject {
 /// The things the app can do, found by name in the field, so "private",
 /// "history" or "settings" is a place to go like any other.
 enum Command: String, CaseIterable {
-    case newWindow, newTab, privateTab, reopen
+    case newWindow, newTab, newNote, privateTab, reopen
     /// A window whose tabs are its own, in no space (BlankWindow.swift).
     case blankWindow
     case history, downloads, bookmarks, passwords, autofill, settings
@@ -279,6 +279,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .newWindow: return "New Window"
         case .newTab: return "New Tab"
+        case .newNote: return "New Note"
         case .mail: return "Open Mail"
         case .privateTab: return "New Private Window"
         case .blankWindow: return "Blank Window"
@@ -501,6 +502,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .newWindow: return "normal regular browsing open"
         case .newTab: return "blank open empty"
+        case .newNote: return "write text memo notebook"
         case .mail: return "messages letters gmail inbox"
         case .privateTab: return "shy secret window"
         case .blankWindow: return "empty window apart tabs of its own"
@@ -600,6 +602,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .newWindow: return "yab.window.plus"
         case .newTab: return "yab.tab.plus"
+        case .newNote: return "note.text"
         case .mail: return "yab.mail"
         case .privateTab: return "incognito"
         case .blankWindow: return "yab.window"
@@ -889,6 +892,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .pasteAndMatchStyle: browser.query.pasteStyleTarget.perform(restoring: true)
         case .newWindow: browser.newWindow()
+        case .newNote: browser.newNote()
         case .newTab:
             if browser.tabs.isEmpty { browser.pressNewTab() } else { browser.newTab() }
         case .mail: browser.toggleMail()

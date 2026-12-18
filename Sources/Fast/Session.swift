@@ -63,6 +63,12 @@ enum Session {
         /// Missing in older sessions means WebKit. Unknown future names are
         /// retained as text and resolve to WebKit in this version.
         var engine: String? = nil
+        /// Local note content. Nil for ordinary web tabs.
+        var note: String? = nil
+        var attachedNote: String? = nil
+        var attachedNoteShown: Bool? = nil
+        var attachedNoteLeading: Bool? = nil
+        var attachedNoteShare: Double? = nil
         var engineKind: PageEngineKind { engine.flatMap(PageEngineKind.init(rawValue:)) ?? .webKit }
         /// The engine this entry's tab comes back on.
         @MainActor var restoredEngine: PageEngineKind {

@@ -1266,9 +1266,21 @@ extension Browser {
               let content = window.contentView,
               let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)) else { return }
         var view: NSView? = hit
-        while let here = view, !(here is StageView) { view = here.superview }
-        guard let stage = view as? StageView, let id = stage.shows, id != activeID,
-              stagePair?.contains(id) == true, let tab = tabs.first(where: { $0.id == id }) else { return }
+        var id: Tab.ID?
+        var nativeCard = false
+        while let here = view {
+            if let stage = here as? StageView { id = stage.shows; break }
+            // Notes are native content inside the card, without a web stage.
+            if let card = here as? PeekCardView, let carrier = card.superview as? PeekSurfaceView {
+                id = carrier.tabID
+                nativeCard = true
+                break
+            }
+            view = here.superview
+        }
+        guard let id, id != activeID,
+              stagePair?.contains(id) == true, let tab = tabs.first(where: { $0.id == id }),
+              !nativeCard || tab.note != nil else { return }
         focus(tab)
     }
 

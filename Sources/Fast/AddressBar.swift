@@ -72,6 +72,7 @@ struct AddressBar: View {
     /// A half's own way out of the pair, a cross at the band's far end:
     /// this half leaves and stays a tab, the other takes the width.
     var leave: (() -> Void)? = nil
+    var attached = false
 
     @Environment(\.tone) private var tone
     @State private var hovering = false
@@ -201,10 +202,15 @@ struct AddressBar: View {
                         .opacity(quiet ? 0 : 1)
                         .allowsHitTesting(!quiet)
                 }
-                // Split View, last at the band's end, as Arc keeps its own:
-                // in a half that place is the half's way out below.
+                if tab.attachedNote != nil {
+                    Door(icon: "note.text", on: tab.attachedNoteShown, help: "Toggle Tab Note") {
+                        browser.toggleAttachedNote(tab)
+                    }
+                    .bandControl()
+                }
+                // Add a page, note, or chat from the end of the band.
                 if leave == nil, !half, !browser.inMail, !tab.isBlank, browser.canHost(tab) {
-                    Door(icon: "split.view", help: "Split View", shortcut: "Split View") { browser.focus(tab); browser.splitView() }
+                    SplitAddDoor(browser: browser, tab: tab, inBand: true)
                         .bandControl()
                 }
                 if let leave {
@@ -243,7 +249,8 @@ struct AddressBar: View {
         // A half's band is its handle: carried over the other half, the two
         // change places (SplitDeck, as a pair's chip carried there does).
         .contentShape(Rectangle())
-        .gesture(carry, including: half ? .all : .subviews)
+        .gesture(carry, including: half && !attached ? .all : .subviews)
+        .modifier(AttachedBandDrag(enabled: attached))
         .background {
             UnevenRoundedRectangle(
                 topLeadingRadius: corner, bottomLeadingRadius: 0,

@@ -22,7 +22,7 @@ enum MenuCommands {
     /// rest (keys they already have, folder and project chores, developer
     /// odds and ends) waits behind More Commands in the Field.
     static let everyone: Set<Command> = [
-        .sharePage, .back, .forward, .nextTab, .previousTab, .renameTab, .pickAllTabs, .keepTab, .releaseTab,
+        .newNote, .sharePage, .back, .forward, .nextTab, .previousTab, .renameTab, .pickAllTabs, .keepTab, .releaseTab,
         .sleepTabs, .muteTab, .unmuteTab, .editPinnedURL, .clearToday, .tidyTabs,
         .moveTabToWindow, .smallWindow, .reopenWindow, .fullScreen, .exitFullScreen, .undoBrowserAction,
         .newSpace, .switchSpace, .moveToSpace, .renameSpace, .deleteSpace,
@@ -151,6 +151,9 @@ enum MenuCommands {
             when: { !$0.privateBrowsing && $0.canTidyNow }) { $0.tidyNow() }
         add(.tidyTabs, "Organize Today’s Tabs", ["tidy", "tidy tabs", "organize today tabs"], symbol: "yab.folder.bolt",
             when: { !$0.privateBrowsing && $0.canTidyTabs }) { $0.tidyTabs() }
+
+        add(.newNote, "New Note", ["create note", "notes", "new note tab"], symbol: "note.text", opens: true,
+            when: { $0.windowPurpose == .normal || $0.windowPurpose == .privateOnly }) { $0.newNote() }
 
         add(.newSpace, "New Space…", ["create space", "new space"], symbol: "plus.rectangle.on.rectangle",
             opens: true, when: spaces) { SpaceTray.open($0) }
