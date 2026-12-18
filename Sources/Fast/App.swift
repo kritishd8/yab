@@ -1293,20 +1293,33 @@ struct ContentView: View {
     /// bar of its own.
     @ViewBuilder
     private func half(_ tab: Tab) -> some View {
+        if tab.attachedNoteShown, let note = tab.attachedNote, tab.id == browser.activeID, browser.stagePair == nil {
+            AttachedSplitRoom(browser: browser, tab: tab, note: note,
+                              height: AddressBar.height(sidebar: browser.prefs.sidebar, carded: laid),
+                              corner: corner) {
+                pageHalf(tab, attached: true)
+            }
+        } else {
+            pageHalf(tab, attached: false)
+        }
+    }
+
+    @ViewBuilder
+    private func pageHalf(_ tab: Tab, attached: Bool) -> some View {
         let placed = browser.side(of: tab.id)
         let split = placed != .whole
         let front = tab.id == browser.activeID
-        PeekSurface(browser: browser, front: front, corner: corner, padding: margins) {
+        PeekSurface(browser: browser, tabID: tab.id, front: front, corner: corner, padding: margins) {
         // Room made beside the lone page in front (SplitPreview) is watched
         // in here, not by the window: its band takes the half it will have.
         Sided(preview: browser.splitPreview, laid: placed, alone: front && browser.stagePair == nil) { side, warm in
-        let split = side != .whole
+        let split = side != .whole || attached
         let showBar = split || browser.barShown
         VStack(spacing: 0) {
             // The address, when asked for: the card's own top edge, the page
             // under it. Built ahead, out of sight, while a tab is carried
             // over the page (SplitPreview.warm).
-            if showBar || warm {
+            if (showBar || warm), tab.note == nil {
                 Toned(tab: tab) { tone in
                     let worn = barTone(tab, tone)
                     AddressBar(
@@ -1315,7 +1328,8 @@ struct ContentView: View {
                         half: split, doors: side != .left,
                         // Of two halves, the one on the column's side.
                         columnDoor: side != (browser.flank == .right ? .left : .right), leadingInset: margins.leading,
-                        leave: split ? { [browser, id = tab.id] in browser.leaveSplit(id) } : nil
+                        leave: split && !attached ? { [browser, id = tab.id] in browser.leaveSplit(id) } : nil,
+                        attached: attached
                     )
                     .toned(worn)
                     // How tall a half's band is and its corners, for the
@@ -1359,11 +1373,12 @@ struct ContentView: View {
             // band goes to its half on SwiftUI's curve, the page and its
             // paper are laid out there at once and drawn there by Core
             // Animation on the same one, WebKit following.
-            PageContent(browser: browser, preview: browser.splitPreview, tab: tab, corner: corner, showBar: showBar, front: front)
+            PageContent(browser: browser, preview: browser.splitPreview, tab: tab, corner: corner, showBar: showBar && tab.note == nil, front: front,
+                        noteBandHeight: AddressBar.height(sidebar: browser.prefs.sidebar, carded: laid))
                 .transaction { if browser.splitRooming { $0.animation = nil } }
                 // No bar to hold reading mode's book and Aa: they stand in
                 // the page's corner while it is read (ReadingPlate).
-                .overlay { if !showBar && front { ReadingPlateHost(browser: browser, tab: tab) } }
+                .overlay { if !showBar && front && tab.note == nil { ReadingPlateHost(browser: browser, tab: tab) } }
         }
         }
         // ⌘L's field is the front half's: a click on it puts the field away.
@@ -1514,7 +1529,7 @@ struct ContentView: View {
     /// corner.
     @ViewBuilder
     private func pagePaper(_ tab: Tab) -> some View {
-        if carded {
+        if carded, tab.note == nil {
             Shaded(tab: tab) { shade in
                 // Under a hand on the divider the paper follows it as laid
                 // out, with nothing drawn from where it was.
@@ -2322,6 +2337,25 @@ struct ContentView: View {
     }
 
     func take(_ event: NSEvent) -> Bool {
+        // The note editor owns text input and its formatting shortcuts.
+        // Let its WebKit responder receive them before browser key bindings.
+        if event.type == .keyDown, let responder = event.window?.firstResponder as? NSView,
+           let note = NoteWebView.containing(responder) {
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+            if flags == .command, key == "b" || key == "i" {
+                note.bridge?.run(key == "b" ? "bold" : "italic")
+                return true
+            }
+            if flags == [.command, .shift], key == "x" {
+                note.bridge?.run("strike")
+                return true
+            }
+            if !flags.contains(.command) && !flags.contains(.control) ||
+                flags.contains(.command) && ["a", "b", "i", "x", "c", "v", "z", "k", "0", "1", "2", "3", "4", "5", "6", "9"].contains(key) {
+                return false
+            }
+        }
         // Words an input method is still composing, in a field or on a
         // page: Return, Escape, Space, Tab and the arrows are its, to
         // commit or pick a candidate (Find's Escape would close the bar).

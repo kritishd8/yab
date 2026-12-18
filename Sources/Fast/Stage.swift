@@ -29,10 +29,34 @@ struct Page: View {
     var sidebarPin = 0
     /// Mail's pane stands over the whole page (PageContent).
     var paned = false
+    var noteFront = true
+    var noteBandHeight: CGFloat = 36
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        if let note = tab.note {
+            Group {
+                if let browser = tab.delegate as? Browser {
+                    NoteEditor(note: note, wantsFocus: noteFront, close: {
+                        if browser.side(of: tab.id) != .whole { browser.leaveSplit(tab.id) }
+                        else { browser.close(tab) }
+                    }, toaster: browser.toaster, bandHeight: noteBandHeight,
+                       carriedTab: browser.side(of: tab.id) != .whole ? tab : nil, browser: browser)
+                        .background { ChatColumnGround(browser: browser) }
+                        .modifier(ChatColumnScheme(browser: browser))
+                } else {
+                    NoteEditor(note: note, wantsFocus: noteFront, close: {})
+                        .background(Palette.ground)
+                }
+            }
+                .clipShape(PageCut(corner: corner, flatTop: flatTop, inset: 0))
+        } else {
+            webBody
+        }
+    }
+
+    private var webBody: some View {
         // A tab put down with ⌘W has no view, and asking for one here
         // would build an empty one a frame before the stage moves on.
         let page: NSView? = tab.isBlank || tab.asleep || tab.gone ? nil : tab.page
@@ -43,7 +67,7 @@ struct Page: View {
         // SwiftUI's own, opaque, over the whole card: it owns the edge, and
         // the page under it steps a point in (StageView.covered).
         let covered = paned || tab.failure != nil || tab.untrusted != nil || tab.floating || tab.cover != nil
-        ZStack {
+        return ZStack {
             // The card's edge has one owner (docs/page-corners.md): the
             // stage while a page reaches it, else the clip of what SwiftUI
             // draws there. Never both on one edge.

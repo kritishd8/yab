@@ -94,6 +94,7 @@ final class SplitDeck {
     }
 
     private(set) var tab: Tab?
+    private var attachedCarry = false
     private weak var browser: Browser?
     private var sky: Sky?
     private var targets: [Target] = []
@@ -168,14 +169,21 @@ final class SplitDeck {
     @discardableResult
     /// `home`: what the hand took it by, when that is not its row, a
     /// half's band: the card lifts from there and goes back there.
-    func begin(_ tab: Tab, in browser: Browser, at: CGPoint? = nil, home given: CGRect? = nil) -> Bool {
+    func begin(_ tab: Tab, in browser: Browser, at: CGPoint? = nil, home given: CGRect? = nil,
+               attachedTarget: CGRect? = nil) -> Bool {
         let started = Meter.start()
         defer { Meter.note(.begin, since: started) }
         guard self.tab == nil, landing == nil, let window = Links.window, let content = window.contentView else { return false }
         // The chat's column first: the tab in front, which has nowhere to
         // go among the pages, can still be given to the chat.
-        let targets = (Self.chat(for: tab, in: browser, content: content).map { [$0] } ?? []) + Self.targets(for: tab, in: browser)
+        let targets: [Target]
+        if let attachedTarget {
+            targets = [Target(over: attachedTarget, card: attachedTarget, drop: .swap)]
+        } else {
+            targets = (Self.chat(for: tab, in: browser, content: content).map { [$0] } ?? []) + Self.targets(for: tab, in: browser)
+        }
         guard !targets.isEmpty else { return false }
+        attachedCarry = attachedTarget != nil
         turns += 1
         self.tab = tab
         self.browser = browser
@@ -442,6 +450,7 @@ final class SplitDeck {
             picture(of: id)
         case .swap:
             showZone(new.card, opaque: false)
+            if attachedCarry { return }
             ownVeil(true)
             // Both halves' pictures, for the change of places to be drawn
             // by the deck alone.
@@ -860,6 +869,11 @@ final class SplitDeck {
             fadeOut(after: Beat.dim)
             return
         case .swap:
+            if attachedCarry {
+                attachedCarry = false
+                showZone(nil)
+                break
+            }
             // The card and the zone step aside, and the two pictures travel
             // from where each half was to where it is now, over pages laid
             // out there at once; they go once both have drawn.
