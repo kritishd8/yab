@@ -102,47 +102,34 @@ extension Browser {
     }
 
     func newNote() {
-        guard windowPurpose == .normal || windowPurpose == .privateOnly else { return }
+        _ = newNote(markdown: "")
+    }
+
+    @discardableResult
+    func newNote(markdown: String) -> Tab? {
+        guard windowPurpose == .normal || windowPurpose == .privateOnly else { return nil }
+        let shy = privateBrowsing
+        let tab = Tab(shy: shy, configuration: shy ? Web.configuration(shy: true) : configuration(for: NotePage.url(UUID())))
+        prepare(tab)
+        installNote(TabNote(text: markdown), on: tab)
+        putNoteInRow(tab)
+        return tab
+    }
+
+    /// Create an ordinary note tab and pair it with the current page.
+    func splitNote(beside page: Tab) {
+        guard splitFits, pair(of: page.id) == nil, canHost(page),
+              tabs.contains(where: { $0 === page }),
+              windowPurpose == .normal || windowPurpose == .privateOnly else { return }
         let shy = privateBrowsing
         let tab = Tab(shy: shy, configuration: shy ? Web.configuration(shy: true) : configuration(for: NotePage.url(UUID())))
         prepare(tab)
         installNote(TabNote(), on: tab)
-        putNoteInRow(tab)
-    }
-
-    func splitNote(beside page: Tab) {
-        guard page.note == nil, splitFits, pair(of: page.id) == nil,
-              windowPurpose == .normal || windowPurpose == .privateOnly else { return }
-        if page.attachedNote == nil { installAttachedNote(TabNote(), on: page) }
-        page.attachedNoteShown = true
-        rememberSession()
-    }
-
-    func installAttachedNote(_ note: TabNote, on tab: Tab) {
-        tab.attachedNote = note
-        note.edited = { [weak self] in self?.rememberSession() }
-    }
-
-    func hideAttachedNote(_ tab: Tab) {
-        tab.attachedNoteShown = false
-        rememberSession()
-    }
-
-    func toggleAttachedNote(_ tab: Tab) {
-        if activeID == tab.id, tab.attachedNoteShown {
-            hideAttachedNote(tab)
-        } else {
-            if activeID != tab.id { select(tab) }
-            tab.attachedNoteShown = true
-            rememberSession()
-        }
-    }
-
-    func moveAttachedNote(_ tab: Tab, fromNote: Bool, travel: CGFloat) {
-        let movingRight = travel > 0
-        let startsLeft = fromNote ? tab.attachedNoteLeading : !tab.attachedNoteLeading
-        guard abs(travel) > 70, movingRight == startsLeft else { return }
-        withAnimation(Reshape.Pace.reshape.animation) { tab.attachedNoteLeading.toggle() }
+        var row = tabs
+        let index = row.firstIndex(where: { $0 === page }) ?? row.count - 1
+        row.insert(tab, at: min(index + 1, row.count))
+        lay(row)
+        if canCarry(tab, beside: page) { split(tab, with: page) } else { select(tab) }
         rememberSession()
     }
 

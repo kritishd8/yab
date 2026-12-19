@@ -41,6 +41,21 @@ final class PeekSurfaceView: NSView {
     private weak var browser: Browser?
     private var front = false
 
+    /// The full card, including its band, is the unit that moves in a swap.
+    static func inWindow(_ window: NSWindow?) -> [Tab.ID: PeekSurfaceView] {
+        guard let root = window?.contentView else { return [:] }
+        var found: [Tab.ID: PeekSurfaceView] = [:]
+        var queue = [root]
+        while let view = queue.popLast() {
+            if let card = view as? PeekSurfaceView, let id = card.tabID {
+                found[id] = card
+            } else {
+                queue.append(contentsOf: view.subviews)
+            }
+        }
+        return found
+    }
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true

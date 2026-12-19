@@ -875,7 +875,6 @@ struct TabMark<Content: View>: View {
                     .allowsHitTesting(false)
             }
         }
-        .modifier(AttachedNoteBadge(tab: tab, size: size))
         .globalFrame(!hosted) { [id = tab.id] in
             // Only at its own size: a row on its way out shrinks as it goes,
             // and would otherwise have the last word over the mark that

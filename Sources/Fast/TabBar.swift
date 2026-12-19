@@ -2621,7 +2621,6 @@ private struct TabPill: View, Equatable {
                                 Mark(icon: tab.displayIcon, letter: tab.monogram, size: Self.markSide, corner: Self.markCorner)
                             }
                             .frame(width: Self.markSide, height: Self.markSide)
-                            .modifier(AttachedNoteBadge(tab: tab, size: Self.markSide))
                         }
                     }
                 } else if tab.offer?.parked == true || (tab.asks.first?.parked == true && !(worded && tab.wantsScreen)) || tab.handoff != nil || tab.camera != .none || tab.microphone != .none {
