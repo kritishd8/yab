@@ -232,6 +232,7 @@ enum Command: String, CaseIterable {
     case manual, feedback, invite, wrapped, checkUpdates, restartUpdate, makeDefault
     /// Two tabs side by side (Split.swift), and apart again.
     case splitView, separate
+    case addToSplit, splitNewTab, splitChat, splitNewNote, splitRoutine
     /// How the window is laid out: the address bar, the column put away or
     /// brought back, the strip the same with the tabs across the top, and
     /// the tabs across the top (San Francisco, as the welcome calls it) or

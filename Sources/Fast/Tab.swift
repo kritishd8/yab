@@ -600,11 +600,21 @@ final class Tab: ObservableObject, Identifiable, Relaying {
 
     /// A local document, when this tab is a note rather than a web page.
     var note: TabNote?
-    /// A note belonging to this page, independent of the tab row.
-    var attachedNote: TabNote?
-    var attachedNoteShown = false
-    var attachedNoteLeading = false
-    var attachedNoteShare: CGFloat = 0.5
+    var routineSheet: RoutineEditing.Sheet?
+    var routineDraft: RoutineDraft?
+    var hasNativePage: Bool { note != nil || routineSheet != nil }
+
+    func installRoutine(_ url: URL) {
+        let sheet = RoutinePage.sheet(for: url)
+        routineSheet = sheet
+        routineDraft = RoutineDraft(sheet.routine)
+        address = url
+        pending = nil
+        engineTitle = nil
+        retainingEngineTitle = true
+        title = "New Routine"
+        adoptIcon()
+    }
 
     func installNote(_ note: TabNote) {
         self.note = note
@@ -1166,6 +1176,7 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     /// Yab's own page's mark, on its tab and on its row in the field; nil
     /// for a site, which wears its kept icon.
     static func ownIcon(_ url: URL?) -> NSImage? {
+        if RoutinePage.matches(url) { return Glyphs.image(SettingsPage.agentRoutines.icon, size: 16) }
         if NotePage.matches(url) { return Glyphs.image("note.text", size: 16) }
         // What Yab keeps about you: a notebook.
         if KnowPage.isKnow(url) { return Glyphs.image("notes", side: 16) }
@@ -3569,6 +3580,8 @@ final class Tab: ObservableObject, Identifiable, Relaying {
 
     func go(to url: URL, fresh: Bool = false) {
         note = nil
+        routineSheet = nil
+        routineDraft = nil
         if videoOpening.going(to: url) { built?.endVideoOpening() }
         // A page chosen by hand takes over a pending Instant Link.
         if instantState == .searching { instantTask?.cancel(); instantTask = nil; instantState = nil }

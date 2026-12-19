@@ -1062,8 +1062,10 @@ struct ContentView: View {
                         let devHere = (!Narrow.dev || browser.devOpen || browser.devMoving) && browser.toolsFront != nil
                         DevRoom(open: devHere && browser.devOpen && !browser.devDetached, side: browser.devSide, rim: devRim, height: devSize.height, width: devSize.width) {
                         SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, book: browser.splitBook, measured: { browser.floorWindow() }) {
-                            ForEach(0..<2, id: \.self) { slot in
-                                if let id = browser.stages[slot], let tab = browser.tabs.first(where: { $0.id == id }) {
+                            // Keep each native card and note editor with its tab
+                            // when the two slots exchange places.
+                            ForEach(browser.stages.compactMap { $0 }, id: \.self) { id in
+                                if let tab = browser.tabs.first(where: { $0.id == id }) {
                                     half(tab)
                                         .layoutValue(key: SplitLayout.Place.self, value: browser.side(of: id))
                                         .zIndex(browser.wide == id ? 1 : 0)
@@ -1293,19 +1295,6 @@ struct ContentView: View {
     /// bar of its own.
     @ViewBuilder
     private func half(_ tab: Tab) -> some View {
-        if tab.attachedNoteShown, let note = tab.attachedNote, tab.id == browser.activeID, browser.stagePair == nil {
-            AttachedSplitRoom(browser: browser, tab: tab, note: note,
-                              height: AddressBar.height(sidebar: browser.prefs.sidebar, carded: laid),
-                              corner: corner) {
-                pageHalf(tab, attached: true)
-            }
-        } else {
-            pageHalf(tab, attached: false)
-        }
-    }
-
-    @ViewBuilder
-    private func pageHalf(_ tab: Tab, attached: Bool) -> some View {
         let placed = browser.side(of: tab.id)
         let split = placed != .whole
         let front = tab.id == browser.activeID
@@ -1313,13 +1302,13 @@ struct ContentView: View {
         // Room made beside the lone page in front (SplitPreview) is watched
         // in here, not by the window: its band takes the half it will have.
         Sided(preview: browser.splitPreview, laid: placed, alone: front && browser.stagePair == nil) { side, warm in
-        let split = side != .whole || attached
+        let split = side != .whole
         let showBar = split || browser.barShown
         VStack(spacing: 0) {
             // The address, when asked for: the card's own top edge, the page
             // under it. Built ahead, out of sight, while a tab is carried
             // over the page (SplitPreview.warm).
-            if (showBar || warm), tab.note == nil {
+            if (showBar || warm), !tab.hasNativePage {
                 Toned(tab: tab) { tone in
                     let worn = barTone(tab, tone)
                     AddressBar(
@@ -1328,8 +1317,7 @@ struct ContentView: View {
                         half: split, doors: side != .left,
                         // Of two halves, the one on the column's side.
                         columnDoor: side != (browser.flank == .right ? .left : .right), leadingInset: margins.leading,
-                        leave: split && !attached ? { [browser, id = tab.id] in browser.leaveSplit(id) } : nil,
-                        attached: attached
+                        leave: split ? { [browser, id = tab.id] in browser.leaveSplit(id) } : nil
                     )
                     .toned(worn)
                     // How tall a half's band is and its corners, for the
@@ -1373,12 +1361,12 @@ struct ContentView: View {
             // band goes to its half on SwiftUI's curve, the page and its
             // paper are laid out there at once and drawn there by Core
             // Animation on the same one, WebKit following.
-            PageContent(browser: browser, preview: browser.splitPreview, tab: tab, corner: corner, showBar: showBar && tab.note == nil, front: front,
+            PageContent(browser: browser, preview: browser.splitPreview, tab: tab, corner: corner, showBar: showBar && !tab.hasNativePage, front: front,
                         noteBandHeight: AddressBar.height(sidebar: browser.prefs.sidebar, carded: laid))
                 .transaction { if browser.splitRooming { $0.animation = nil } }
                 // No bar to hold reading mode's book and Aa: they stand in
                 // the page's corner while it is read (ReadingPlate).
-                .overlay { if !showBar && front && tab.note == nil { ReadingPlateHost(browser: browser, tab: tab) } }
+                .overlay { if !showBar && front && !tab.hasNativePage { ReadingPlateHost(browser: browser, tab: tab) } }
         }
         }
         // ⌘L's field is the front half's: a click on it puts the field away.
@@ -1529,7 +1517,7 @@ struct ContentView: View {
     /// corner.
     @ViewBuilder
     private func pagePaper(_ tab: Tab) -> some View {
-        if carded, tab.note == nil {
+        if carded, !tab.hasNativePage {
             Shaded(tab: tab) { shade in
                 // Under a hand on the divider the paper follows it as laid
                 // out, with nothing drawn from where it was.

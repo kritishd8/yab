@@ -11,20 +11,22 @@ struct NoteEditor: View {
     var bandHeight: CGFloat? = nil
     var carriedTab: Tab? = nil
     var browser: Browser? = nil
-    var attached = false
+    var holding = false
+    var following = false
+    var tracking = false
+    var protectsViewportGrowth = false
+    var sidebarPin = 0
     @State private var formats = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: bandHeight == nil ? 8 : 2) {
-                if bandHeight != nil {
-                    Text(note.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .modifier(AttachedBandDrag(enabled: attached, fromNote: true))
-                        .modifier(NoteTabCarry(tab: carriedTab, browser: browser))
+                if bandHeight != nil, let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
+                    SplitBandHandle(tab: tab, browser: browser)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .leading) {
+                            SplitGrip().allowsHitTesting(false)
+                        }
                 } else {
                     Spacer()
                 }
@@ -39,7 +41,12 @@ struct NoteEditor: View {
                     note.editor?.export("copy")
                 }
                 tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
-                tool(attached ? "minus" : "xmark", label: attached ? "Minimize note" : "Close note", action: close)
+                if let tab = carriedTab, let browser, browser.canHost(tab), !browser.splitShown {
+                    SplitAddDoor(browser: browser, tab: tab, inBand: true)
+                }
+                if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
+                    tool("xmark", label: "Close split", action: close)
+                }
             }
             .padding(.horizontal, bandHeight == nil ? 16 : 8)
             .padding(.vertical, bandHeight == nil ? 12 : 0)
@@ -49,7 +56,10 @@ struct NoteEditor: View {
                     Rectangle().fill(Palette.ink.opacity(0.06)).frame(height: 1).allowsHitTesting(false)
                 }
             }
-            NoteWebArea(note: note, wantsFocus: wantsFocus, toaster: toaster)
+            NoteWebArea(note: note, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
+                        holding: holding, following: following, tracking: tracking,
+                        protectsViewportGrowth: protectsViewportGrowth, sidebarPin: sidebarPin)
+                .id(ObjectIdentifier(note))
                 .overlay(alignment: .topLeading) {
                     GeometryReader { _ in
                         if let menu = note.slashMenu {
@@ -61,10 +71,32 @@ struct NoteEditor: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { NoteDots() }
     }
 
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         NoteTool(icon: icon, label: label, action: action)
+    }
+}
+
+/// One continuous grid behind both the note's toolbar and its editor.
+private struct NoteDots: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Canvas { context, size in
+            var dots = Path()
+            let step: CGFloat = 28
+            for y in stride(from: step / 2, to: size.height, by: step) {
+                for x in stride(from: step / 2, to: size.width, by: step) {
+                    dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
+                }
+            }
+            let ink = scheme == .dark ? Color.white.opacity(0.086) : Color(red: 0.15, green: 0.21, blue: 0.17).opacity(0.125)
+            context.fill(dots, with: .color(ink))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -127,7 +159,7 @@ private struct NoteSlashMenu: View {
     }
 }
 
-private struct NoteTool: View {
+struct NoteTool: View {
     let icon: String
     let label: String
     let action: () -> Void
@@ -233,12 +265,19 @@ private struct NoteMenuStyle: ButtonStyle {
 private struct NoteWebArea: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
     let note: TabNote
+    let tab: Tab?
+    let browser: Browser?
     let wantsFocus: Bool
     let toaster: Toaster?
+    let holding: Bool
+    let following: Bool
+    let tracking: Bool
+    let protectsViewportGrowth: Bool
+    let sidebarPin: Int
 
     func makeCoordinator() -> NoteBridge { NoteBridge(note: note, toaster: toaster) }
 
-    func makeNSView(context: Context) -> NoteWebView {
+    func makeNSView(context: Context) -> StageView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "note")
@@ -251,22 +290,46 @@ private struct NoteWebArea: NSViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.bridge = context.coordinator
         context.coordinator.web = web
+        context.coordinator.browser = browser
+        context.coordinator.tab = tab
         context.coordinator.dark = scheme == .dark
         context.coordinator.wantsFocus = wantsFocus
         note.editor = context.coordinator
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "NoteEditor"),
            let html = try? String(contentsOf: url, encoding: .utf8) {
-            web.loadHTMLString(html, baseURL: nil)
+            web.loadHTMLString(html, baseURL: NoteBridge.origin)
         }
-        return web
+        // Notes use the same stage and viewport coordination as web tabs.
+        let stage = StageView()
+        stage.autoresizesSubviews = false
+        stage.round(0, flatTop: true)
+        stage.show(web, of: tab?.id, tab: tab)
+        return stage
     }
 
-    func updateNSView(_ web: NoteWebView, context: Context) {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: StageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func updateNSView(_ stage: StageView, context: Context) {
         let bridge = context.coordinator
+        bridge.browser = browser
+        bridge.tab = tab
+        stage.following = following
+        stage.sidebarPin = sidebarPin
+        stage.protectsViewportGrowth = protectsViewportGrowth
+        stage.hold(holding)
+        stage.tracking = tracking
+        if let web = bridge.web { stage.show(web, of: tab?.id, tab: tab) }
         let dark = scheme == .dark
         if bridge.dark != dark {
             bridge.dark = dark
             if bridge.ready { bridge.call("window.yabNote.theme(dark)", ["dark": dark]) }
+        }
+        let peek = PeekClick.read(in: Store.settings).rawValue
+        if bridge.ready, bridge.peek != peek {
+            bridge.peek = peek
+            bridge.call("window.yabNote.peekModifier(peek)", ["peek": peek])
         }
         if bridge.wantsFocus != wantsFocus {
             bridge.wantsFocus = wantsFocus
@@ -274,7 +337,8 @@ private struct NoteWebArea: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ web: NoteWebView, coordinator: NoteBridge) {
+    static func dismantleNSView(_ stage: StageView, coordinator: NoteBridge) {
+        guard let web = coordinator.web else { return }
         web.configuration.userContentController.removeScriptMessageHandler(forName: "note")
         web.navigationDelegate = nil
         coordinator.web = nil
@@ -286,10 +350,15 @@ private struct NoteWebArea: NSViewRepresentable {
 
 @MainActor
 final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    static let origin = URL(string: "https://\(Bundle.main.bundleIdentifier?.lowercased() ?? "app.yab")/")!
     let note: TabNote
     weak var toaster: Toaster?
     weak var web: NoteWebView?
+    weak var browser: Browser?
+    weak var tab: Tab?
+    private var previews: [URL: [String: String]] = [:]
     var dark = true
+    var peek = ""
     var wantsFocus = false
     var ready = false
 
@@ -340,20 +409,51 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        call("window.yabNote.init(initial, dark)", ["initial": note.initialContent, "dark": dark])
+        call("window.yabNote.init(initial, dark, peek)", ["initial": note.initialContent, "dark": dark,
+            "peek": PeekClick.read(in: Store.settings).rawValue])
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(navigationAction.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+        let url = navigationAction.request.url
+        let videoFrame = navigationAction.targetFrame?.isMainFrame == false &&
+            url?.scheme == "https" && url?.host == "www.youtube-nocookie.com" &&
+            url?.path.hasPrefix("/embed/") == true
+        let document = navigationAction.targetFrame?.isMainFrame == true &&
+            navigationAction.navigationType == .other && url == Self.origin
+        decisionHandler(url?.absoluteString == "about:blank" || document || videoFrame ? .allow : .cancel)
+    }
+
+    private func preview(_ url: URL) {
+        guard NoteLinkPreview.publicURL(url) else { return }
+        if let cached = previews[url] {
+            call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": cached])
+            return
+        }
+        Task { [weak self] in
+            let card = await NoteLinkPreview.fetch(url)
+            guard let self, !card.isEmpty else { return }
+            previews[url] = card
+            call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": card])
+        }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         switch type {
+        case "preview":
+            if let raw = body["url"] as? String, let url = URL(string: raw) { preview(url) }
+        case "openLink":
+            if let raw = body["url"] as? String, let url = URL(string: raw), NoteLinkPreview.publicURL(url) {
+                if let browser, body["mode"] as? String == "peek", let tab { browser.peek(url, from: tab) }
+                else if let browser { _ = browser.open(url, foreground: true, from: tab, userLink: true) }
+                else { NSWorkspace.shared.open(url) }
+            }
         case "ready":
             ready = true
+            peek = PeekClick.read(in: Store.settings).rawValue
+            call("window.yabNote.peekModifier(peek)", ["peek": peek])
             focus()
         case "state":
             note.activeFormats = Set(body["active"] as? [String] ?? [])
