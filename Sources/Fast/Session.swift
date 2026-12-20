@@ -81,6 +81,7 @@ enum Session {
         var first: Int
         var second: Int
         var share: Double
+        var minimized: Int? = nil
     }
 
     struct Shape: Codable {

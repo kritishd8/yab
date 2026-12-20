@@ -1030,6 +1030,10 @@ struct ContentView: View {
                     // sliding beneath floating chrome is a browser showing off,
                     // and it costs a compositing pass.
                     Color.clear.frame(height: band)
+                    if let id = browser.minimizedPane, let tab = browser.tab(id: id) {
+                        MinimizedSplitShelf(browser: browser, tab: tab)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
 
                     // Room for the bookmarks, when they are up. The row
                     // itself is drawn over this room rather than in it (see
@@ -1393,6 +1397,7 @@ struct ContentView: View {
         }
         .background { pagePaper(tab).transaction { if browser.splitRooming { $0.animation = nil } } }
         }
+        .opacity(browser.flyingPane == tab.id ? 0 : 1)
         // Where each half is, for a click to say which one it fell in.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book = browser.splitBook, id = tab.id] in
             book.frames[id] = $0
@@ -1500,7 +1505,7 @@ struct ContentView: View {
         let inset = Backdrop.inset
         let left = browser.flank == .left
         return EdgeInsets(
-            top: band == 0 && shelfRoom == 0 ? inset : 0,
+            top: band == 0 && shelfRoom == 0 && browser.minimizedPane == nil ? inset : 0,
             leading: left ? max(0, inset - browser.sideShown) : inset,
             bottom: inset,
             trailing: left ? inset : max(0, inset - browser.sideShown)

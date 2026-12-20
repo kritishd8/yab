@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import WebKit
 
 // Two tabs side by side in the window.
 //
@@ -29,6 +30,8 @@ struct Pair: Equatable, Codable {
     var second: Tab.ID
     /// The left half's share of the room the two have, the divider aside.
     var share: CGFloat = 0.5
+    /// A pane put in the top strip. The pair and its width stay intact.
+    var minimized: Tab.ID? = nil
 
     func contains(_ id: Tab.ID?) -> Bool { id == first || id == second }
     func other(than id: Tab.ID) -> Tab.ID { id == first ? second : first }
@@ -45,7 +48,8 @@ struct Pair: Equatable, Codable {
                   !used.contains(a), !used.contains(b), kept.share.isFinite else { return nil }
             used.insert(a)
             used.insert(b)
-            return Pair(first: a, second: b, share: min(most, max(least, CGFloat(kept.share))))
+            let minimized = kept.minimized.flatMap { made[$0] }.flatMap { $0 == a || $0 == b ? $0 : nil }
+            return Pair(first: a, second: b, share: min(most, max(least, CGFloat(kept.share))), minimized: minimized)
         }
     }
 
@@ -159,6 +163,9 @@ final class SplitPreview: ObservableObject {
 /// What the split keeps that nothing draws from.
 @MainActor
 final class SplitBook {
+    /// The thumbnail flight lives outside the page's layout and stops when
+    /// another minimize or restore starts.
+    let paneFlight = SplitPaneFlight()
     /// Each half's frame in the window, from its top left, for a click to
     /// say which half it fell in.
     var frames: [Tab.ID: CGRect] = [:]
@@ -203,6 +210,100 @@ final class SplitBook {
 }
 
 extension Browser {
+    /// The pane parked above the current page, if its pair is in front.
+    var minimizedPane: Tab.ID? {
+        if let pendingPane, pair(of: activeID)?.contains(pendingPane) == true { return pendingPane }
+        return pair(of: activeID)?.minimized
+    }
+
+    func minimizePane(_ id: Tab.ID) {
+        guard splitShown, pendingPane == nil, flyingPane == nil,
+              let pair = stagePair, pair.contains(id), pair.minimized == nil,
+              let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
+        settleNow()
+        let half = SplitLayout(share: pair.share).frame(for: pair.first == id ? .left : .right, in: splitBook.place)
+        let measured = splitBook.frames[id]
+        let origin = measured.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? half
+        splitBook.paneFlight.park(id, from: origin) { [weak self, weak other] animated in
+            guard let self, self.pendingPane == id else { return }
+            self.flyingPane = animated ? id : nil
+            let finish = { [weak self, weak other] in
+                guard let self, self.pendingPane == id else { return }
+                withAnimation(Motion.reshape) {
+                    if self.activeID == id, let other { self.focus(other) }
+                    if let index = self.pairs.firstIndex(where: { $0.contains(id) }) {
+                        self.pairs[index].minimized = id
+                    }
+                    self.pendingPane = nil
+                }
+                self.rememberSplit()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? SplitPaneFlight.duration * 0.28 : 0), execute: finish)
+            self.endPaneFlight(id, animated: animated)
+        }
+        // The shelf can be inserted while its geometry is still animating.
+        // Give the flight its resting destination immediately, including for
+        // native notes whose editor may be recreated during the transition.
+        let shelfRight = Links.window?.contentView?.bounds.width ?? splitBook.place.maxX
+        let shelf = CGRect(x: shelfRight - Metrics.rim - MinimizedSplitShelf.previewWidth,
+                           y: splitBook.place.minY + 6, width: MinimizedSplitShelf.previewWidth, height: 26)
+        splitBook.paneFlight.shelf(id, at: shelf)
+        withAnimation(Motion.reshape) { pendingPane = id }
+        let fallback = SplitPaneFlight.placeholder(pane, size: origin.size)
+        splitShots[id] = fallback
+        if !pane.hasNativePage, pane.builtPage != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard let self, self.pendingPane == id, self.splitShots[id] === fallback else { return }
+                self.splitBook.paneFlight.pictured(id, image: fallback)
+            }
+        } else {
+            splitBook.paneFlight.pictured(id, image: fallback)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, self.pendingPane == id else { return }
+            self.splitBook.paneFlight.finishWithoutFlight(id)
+        }
+        // Picture the pane before its stage is released, including note editors.
+        let pictured: @MainActor (NSImage?, Error?) -> Void = { [weak self] image, _ in
+            guard let self, self.pendingPane == id || self.pair(of: id)?.minimized == id, let image else { return }
+            self.splitShots[id] = image
+            self.splitBook.paneFlight.pictured(id, image: image)
+        }
+        if !pane.hasNativePage, let page = tab(id: id)?.builtPage {
+            page.snapshot(PageShot(width: 900, afterUpdates: false, brief: true), done: pictured)
+        }
+    }
+
+    func restorePane(_ id: Tab.ID) {
+        guard pendingPane == nil, flyingPane == nil,
+              let index = pairs.firstIndex(where: { $0.minimized == id }),
+              let pane = tab(id: id) else { return }
+        settleNow()
+        let pair = pairs[index]
+        var room = splitBook.place
+        if minimizedPane == id {
+            room.origin.y -= MinimizedSplitShelf.height
+            room.size.height += MinimizedSplitShelf.height
+        }
+        let destination = SplitLayout(share: pair.share).frame(for: pair.first == id ? .left : .right, in: room)
+        let animated = splitBook.paneFlight.restore(id, to: destination, image: splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size))
+        flyingPane = animated ? id : nil
+        withAnimation(Motion.reshape) {
+            pairs[index].minimized = nil
+            if stagePair?.contains(id) == true { focus(pane) } else { select(pane) }
+        }
+        splitShots[id] = nil
+        rememberSplit()
+        endPaneFlight(id, animated: animated)
+    }
+
+    private func endPaneFlight(_ id: Tab.ID, animated: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? SplitPaneFlight.duration - 0.04 : 0)) { [weak self] in
+            guard let self, self.flyingPane == id else { return }
+            withAnimation(.easeOut(duration: 0.04)) { self.flyingPane = nil }
+        }
+    }
+
     // MARK: - asking
 
     func pair(of id: Tab.ID?) -> Pair? {
@@ -1431,6 +1532,75 @@ extension View {
 
 /// The halves' room, the only thing that watches the divider while it is in
 /// the hand. What stands in it is built by the window and handed in whole.
+/// A parked pane lives above the page, not over it. Its picture is captured
+/// once when it is put down; the tab itself remains in the pair in the column.
+struct MinimizedSplitShelf: View {
+    static let height: CGFloat = 26 + 2 * 6
+    static let previewWidth: CGFloat = 80
+    let browser: Browser
+    @ObservedObject var tab: Tab
+    @State private var hovering = false
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button {
+                browser.restorePane(tab.id)
+            } label: {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(Palette.ink.opacity(hovering ? 0.12 : 0.06))
+                    if let image = browser.splitShots[tab.id] {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: Self.previewWidth, height: 26, alignment: .top)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    } else if let note = tab.note {
+                        Text(note.text.isEmpty ? "Jot something down..." : note.text)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.ink.opacity(0.65))
+                            .frame(width: 288, height: 80, alignment: .topLeading)
+                            .scaleEffect(0.25, anchor: .topLeading)
+                            .frame(width: 72, height: 20, alignment: .topLeading)
+                            .clipped()
+                            .padding(.leading, 20)
+                            .padding(.top, 4)
+                    }
+                    Group {
+                        if tab.note != nil {
+                            Symbol("note.text", size: 11)
+                        } else {
+                            Mark(icon: tab.displayIcon, letter: tab.monogram, size: 14)
+                        }
+                    }
+                    .frame(width: 18, height: 18)
+                    .background(Palette.ground, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
+                    .offset(x: -4, y: -4)
+                }
+                .frame(width: Self.previewWidth, height: 26)
+                .overlay {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(Palette.ink.opacity(hovering ? 0.3 : 0.15), lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(browser.pendingPane == tab.id || browser.flyingPane == tab.id ? 0 : 1)
+            .onHover { hovering = $0 }
+            .keyTip("Restore \(tab.label)")
+            .accessibilityLabel("Restore \(tab.label)")
+            .globalFrame(true) { [book = browser.splitBook, id = tab.id] frame in
+                book.paneFlight.shelf(id, at: frame)
+            }
+        }
+        .padding(.horizontal, Metrics.rim)
+        .padding(.vertical, 6)
+        .onDisappear { [book = browser.splitBook, id = tab.id] in book.paneFlight.unShelf(id) }
+    }
+}
+
 struct SplitRoom<Content: View>: View {
     @ObservedObject var drag: SplitDrag
     @ObservedObject var preview: SplitPreview

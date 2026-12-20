@@ -74,6 +74,7 @@ extension Browser {
     /// a pinned pair with a half put down, which leaves `id` alone.
     func shownPair(of id: Tab.ID?) -> Pair? {
         guard let pair = pair(of: id) else { return nil }
+        if pair.minimized != nil { return nil }
         if pinPair(of: id) != nil, [pair.first, pair.second].contains(where: { tab(id: $0)?.pairRest == true }) { return nil }
         return pair
     }

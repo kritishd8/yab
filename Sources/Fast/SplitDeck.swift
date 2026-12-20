@@ -1376,6 +1376,324 @@ final class SplitDeck {
     }
 }
 
+/// A split pane's picture travels independently of the live page. Only the
+/// picture is animated; the page gets its final size once, behind the flight.
+@MainActor
+final class SplitPaneFlight {
+    static let duration: TimeInterval = 0.42
+    private var parked: (id: Tab.ID, frame: CGRect)?
+    private var thumbnail: (id: Tab.ID, frame: CGRect)?
+    private var picture: (id: Tab.ID, image: NSImage)?
+    private var started: ((Bool) -> Void)?
+    private var overlay: NSPanel?
+    private var strips: [CALayer] = []
+    private var preview: CALayer?
+    private var flyingID: Tab.ID?
+
+    /// Native pages show the space through their surfaces. Give the flying
+    /// image the same translucent edge and veil so even an empty note has
+    /// a visible silhouette against the other pane.
+    private static func nativeSurface(size: CGSize, dark: Bool, veil: CGFloat) {
+        let bounds = CGRect(origin: .zero, size: size)
+        NSGraphicsContext.current?.cgContext.clear(bounds)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                                 xRadius: Backdrop.corner, yRadius: Backdrop.corner)
+        let ink = dark ? NSColor.white : NSColor.black
+        Palette.NS.ground.withAlphaComponent(veil).setFill()
+        shape.fill()
+        ink.withAlphaComponent(0.22).setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        let rule = NSBezierPath()
+        rule.move(to: CGPoint(x: 1, y: 36))
+        rule.line(to: CGPoint(x: max(1, size.width - 1), y: 36))
+        ink.withAlphaComponent(0.12).setStroke()
+        rule.stroke()
+    }
+
+    /// A lightweight stand-in for a pane whose engine has no snapshot yet.
+    static func placeholder(_ tab: Tab, size: CGSize = CGSize(width: 600, height: 400)) -> NSImage {
+        if let routine = tab.routineDraft?.draft ?? tab.routineSheet?.routine {
+            let image = NSImage(size: size)
+            image.lockFocusFlipped(true)
+            let dark = Links.window?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            nativeSurface(size: size, dark: dark, veil: ChatColumnGround.veil)
+            let ink = dark ? NSColor.white : NSColor.black
+            let inset: CGFloat = 16
+            let width = max(1, size.width - inset * 2)
+            func words(_ text: String, y: CGFloat, weight: NSFont.Weight = .regular) {
+                (text as NSString).draw(in: CGRect(x: inset, y: y, width: width, height: 24),
+                                        withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: weight),
+                                                         .foregroundColor: ink])
+            }
+            func field(_ text: String, y: CGFloat, height: CGFloat) {
+                let box = NSBezierPath(roundedRect: CGRect(x: inset, y: y, width: width, height: height), xRadius: 8, yRadius: 8)
+                ink.withAlphaComponent(0.04).setFill()
+                box.fill()
+                ink.withAlphaComponent(0.12).setStroke()
+                box.stroke()
+                (text as NSString).draw(in: CGRect(x: inset + 8, y: y + 8, width: max(1, width - 16), height: height - 16),
+                                       withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink])
+            }
+            words("New Routine", y: 8)
+            words("Tabs it works in", y: 52)
+            words("Prompt", y: 102)
+            field(routine.prompt, y: 124, height: 140)
+            words("Name", y: 282)
+            field(routine.title ?? "", y: 304, height: 36)
+            words("Repeats", y: 358)
+            field(routine.when, y: 380, height: 36)
+            image.unlockFocus()
+            return image
+        }
+        if let note = tab.note {
+            let image = NSImage(size: size)
+            image.lockFocusFlipped(true)
+            let dark = tab.note?.editor?.dark ?? true
+            nativeSurface(size: size, dark: dark, veil: 0.22)
+            (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.15).setFill()
+            for y in stride(from: 14.0, to: size.height, by: 28) {
+                for x in stride(from: 14.0, to: size.width, by: 28) {
+                    NSBezierPath(ovalIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)).fill()
+                }
+            }
+            let inset = max(36, (size.width - 850) / 2 + 36)
+            let ink = dark ? NSColor.white : NSColor.labelColor
+            ("Aa   ✓   ▦   ▤" as NSString).draw(
+                in: CGRect(x: max(8, size.width - 125), y: 9, width: 120, height: 24),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink])
+            let lines = note.text.components(separatedBy: .newlines)
+            let width = max(1, size.width - inset * 2)
+            let title = note.text.isEmpty ? "Jot something down..." : (lines.first ?? "")
+            (title as NSString).draw(in: CGRect(x: inset, y: 62, width: width, height: 40),
+                                     withAttributes: [.font: NSFont.systemFont(ofSize: note.text.isEmpty ? 16 : 30, weight: .semibold),
+                                                      .foregroundColor: ink])
+            if lines.count > 1 {
+                (lines.dropFirst().joined(separator: "\n") as NSString).draw(
+                    in: CGRect(x: inset, y: 106, width: width, height: max(1, size.height - 132)),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 16), .foregroundColor: ink])
+            }
+            image.unlockFocus()
+            return image
+        }
+        let image = NSImage(size: NSSize(width: 600, height: 400))
+        image.lockFocus()
+        NSColor.windowBackgroundColor.setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 600, height: 400)).fill()
+        let words = tab.note?.text.isEmpty == false ? tab.note!.text : tab.label
+        (words as NSString).draw(in: NSRect(x: 24, y: 24, width: 552, height: 352),
+                                 withAttributes: [.font: NSFont.systemFont(ofSize: 20),
+                                                  .foregroundColor: NSColor.labelColor])
+        image.unlockFocus()
+        return image
+    }
+
+    func park(_ id: Tab.ID, from frame: CGRect, started: @escaping (Bool) -> Void) {
+        stop()
+        parked = (id, frame)
+        picture = nil
+        self.started = started
+    }
+
+    func pictured(_ id: Tab.ID, image: NSImage) {
+        guard parked?.id == id else { return }
+        picture = (id, image)
+        flyToShelf()
+    }
+
+    func shelf(_ id: Tab.ID, at frame: CGRect) {
+        guard frame.width > 0, frame.height > 0 else { return }
+        thumbnail = (id, frame)
+        flyToShelf()
+    }
+
+    func unShelf(_ id: Tab.ID) {
+        if thumbnail?.id == id { thumbnail = nil }
+    }
+
+    func finishWithoutFlight(_ id: Tab.ID) {
+        guard parked?.id == id else { return }
+        parked = nil
+        picture = nil
+        let completion = started
+        started = nil
+        completion?(false)
+    }
+
+    private func flyToShelf() {
+        guard let parked, let thumbnail, let picture,
+              parked.id == thumbnail.id, parked.id == picture.id else { return }
+        self.parked = nil
+        let animated = fly(parked.id, image: picture.image, from: parked.frame, to: thumbnail.frame, minimizing: true)
+        let completion = started
+        started = nil
+        DispatchQueue.main.async { completion?(animated) }
+    }
+
+    func restore(_ id: Tab.ID, to frame: CGRect, image: NSImage?) -> Bool {
+        parked = nil
+        picture = nil
+        started = nil
+        guard thumbnail?.id == id, let from = thumbnail?.frame, let image else { stop(); return false }
+        return fly(id, image: image, from: from, to: frame, minimizing: false)
+    }
+
+    private func stop() {
+        if let overlay {
+            overlay.parent?.removeChildWindow(overlay)
+            overlay.orderOut(nil)
+            overlay.close()
+        }
+        overlay = nil
+        strips = []
+        preview = nil
+        flyingID = nil
+    }
+
+    private func fly(_ id: Tab.ID, image: NSImage, from: CGRect, to: CGRect, minimizing: Bool) -> Bool {
+        stop()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              from.width > 0, from.height > 0, to.width > 0, to.height > 0,
+              let window = Links.window, let content = window.contentView,
+              let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
+        // A transparent child window is above WebKit and Chromium's native
+        // surfaces as well as SwiftUI. It never takes mouse or keyboard focus.
+        let screen = window.convertToScreen(content.convert(content.bounds, to: nil))
+        let panel = PaneFlightPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.isReleasedWhenClosed = false
+        let canvas = PaneFlightCanvas(frame: CGRect(origin: .zero, size: screen.size))
+        canvas.wantsLayer = true
+        panel.contentView = canvas
+        guard let layer = canvas.layer else { return false }
+        // Use one coordinate system for the overlay: Core Animation's
+        // bottom-left coordinates. SwiftUI's global frames start at the top.
+        layer.isGeometryFlipped = false
+        layer.isOpaque = false
+        layer.backgroundColor = NSColor.clear.cgColor
+        overlay = panel
+        flyingID = id
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let full = minimizing ? from : to
+        let shelf = minimizing ? to : from
+        let small = shelf
+        let card = CALayer()
+        card.frame = CGRect(x: shelf.minX, y: screen.height - shelf.maxY, width: shelf.width, height: shelf.height)
+        card.contentsGravity = .resize
+        card.cornerRadius = Radius.control
+        card.cornerCurve = .continuous
+        card.masksToBounds = true
+        layer.addSublayer(card)
+        preview = card
+        // Blend into the cropped card only at the end of the flight. Keeping
+        // each strip's image fixed avoids resampling the whole page per frame.
+        let reveal = CAKeyframeAnimation(keyPath: "opacity")
+        reveal.values = minimizing ? [0, 0, 1] : [1, 0, 0]
+        reveal.keyTimes = minimizing ? [0, 0.86, 1] : [0, 0.14, 1]
+        reveal.duration = Self.duration
+        card.opacity = minimizing ? 1 : 0
+        card.add(reveal, forKey: "reveal")
+        let count = min(48, bitmap.height)
+        for index in 0..<count {
+            let strip = CALayer()
+            strip.contentsGravity = .resize
+            strip.contentsScale = window.backingScaleFactor
+            strips.append(strip)
+            layer.insertSublayer(strip, below: card)
+            let dissolve = CAKeyframeAnimation(keyPath: "opacity")
+            dissolve.values = minimizing ? [1, 1, 0] : [0, 1, 1]
+            dissolve.keyTimes = reveal.keyTimes
+            dissolve.duration = Self.duration
+            strip.opacity = minimizing ? 0 : 1
+            strip.add(dissolve, forKey: "dissolve")
+            var bounds: [NSValue] = []
+            var positions: [NSValue] = []
+            let samples = 24
+            for step in 0...samples {
+                let t = CGFloat(step) / CGFloat(samples)
+                let eased = t * t * (3 - 2 * t)
+                let p = minimizing ? eased : 1 - eased
+                let rect = Self.stripFrame(index: index, count: count, progress: p, full: full, small: small)
+                bounds.append(NSValue(rect: CGRect(origin: .zero, size: rect.size)))
+                positions.append(NSValue(point: CGPoint(x: rect.midX, y: screen.height - rect.midY)))
+                if step == samples {
+                    strip.bounds = CGRect(origin: .zero, size: rect.size)
+                    strip.position = CGPoint(x: rect.midX, y: screen.height - rect.midY)
+                }
+            }
+            for (key, values) in [("bounds", bounds), ("position", positions)] {
+                let animation = CAKeyframeAnimation(keyPath: key)
+                animation.values = values
+                animation.calculationMode = .linear
+                animation.duration = Self.duration
+                strip.add(animation, forKey: key)
+            }
+        }
+        setPicture(bitmap)
+        CATransaction.commit()
+        window.addChildWindow(panel, ordered: .above)
+        panel.orderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.duration + 0.02) { [weak self, weak panel] in
+            guard let self, let panel, self.overlay === panel else { return }
+            self.stop()
+        }
+        return true
+    }
+
+    /// The top of the pane reaches the shelf first. Successive slices follow
+    /// along a curved path, so the page bends as it travels rather than scaling
+    /// as a rigid card. Reverse the same path when restoring.
+    private static func stripFrame(index: Int, count: Int, progress p: CGFloat,
+                                   full: CGRect, small: CGRect) -> CGRect {
+        func edge(_ v: CGFloat) -> (x: CGFloat, y: CGFloat, width: CGFloat) {
+            let q = min(1, max(0, p + 0.48 * sin(.pi * p) * (1 - 2 * v)))
+            return (full.midX + (small.midX - full.midX) * q,
+                    full.minY + v * full.height + (small.minY + v * small.height - full.minY - v * full.height) * q,
+                    full.width + (small.width - full.width) * q)
+        }
+        let a = edge(CGFloat(index) / CGFloat(count))
+        let b = edge(CGFloat(index + 1) / CGFloat(count))
+        let width = (a.width + b.width) / 2
+        // Overlap adjacent slices slightly to avoid seams at fractional pixels.
+        return CGRect(x: (a.x + b.x - width) / 2, y: a.y,
+                      width: width, height: max(0.5, b.y - a.y + 0.75))
+    }
+
+    private func setPicture(_ bitmap: CGImage) {
+        let count = strips.count
+        guard count > 0 else { return }
+        for (index, strip) in strips.enumerated() {
+            let top = bitmap.height * index / count
+            let bottom = bitmap.height * (index + 1) / count
+            strip.contents = bitmap.cropping(to: CGRect(x: 0, y: top, width: bitmap.width, height: bottom - top))
+        }
+        if let preview, preview.bounds.width > 0, preview.bounds.height > 0 {
+            let ratio = preview.bounds.width / preview.bounds.height
+            let width = min(CGFloat(bitmap.width), CGFloat(bitmap.height) * ratio)
+            let height = width / ratio
+            let crop = CGRect(x: (CGFloat(bitmap.width) - width) / 2, y: 0,
+                              width: width, height: height).integral
+            preview.contents = bitmap.cropping(to: crop)
+        }
+    }
+}
+
+private final class PaneFlightPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class PaneFlightCanvas: NSView {
+    override var isFlipped: Bool { false }
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private extension CGRect {
     /// A rectangle in the window's coordinates, which run up, as it is
     /// from the top left of `content`, as SwiftUI's frames are.

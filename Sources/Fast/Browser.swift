@@ -260,6 +260,17 @@ final class Browser: NSObject, ObservableObject, Relaying {
 
     // MARK: - two side by side (Split.swift)
 
+    /// Temporary thumbnails for panes parked in the top strip.
+    var splitShots: [Tab.ID: NSImage] = [:]
+    /// The shelf can appear before the pair changes shape.
+    var pendingPane: Tab.ID? {
+        willSet { relay.send(\.pendingPane, newValue) }
+    }
+    /// The live pane and its shelf button give way to the flying picture.
+    var flyingPane: Tab.ID? {
+        willSet { relay.send(\.flyingPane, newValue) }
+    }
+
     /// The tabs shown side by side, each pair in the row's order.
     var pairs: [Pair] = [] {
         willSet { relay.send(\.pairs, newValue) }
@@ -2774,6 +2785,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// Taking a step back: nothing done meanwhile is a step of its own.
     @ObservationIgnored var undoing = false
 
+    struct ClosedPair {
+        let first: Int
+        let second: Int
+        let share: CGFloat
+        let minimized: Int?
+    }
+
     struct Ghost: Identifiable, Equatable {
         let id = UUID()
         let url: URL
@@ -2798,6 +2816,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         var history: Any? = nil
         /// A closed local note can be restored without loading a web page.
         var note: String? = nil
+        /// The split these two tabs shared when closed together.
+        var split: ClosedPair? = nil
 
         var label: String { title.isEmpty ? Address.pretty(url) : title }
 
@@ -3787,7 +3807,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // out, a private one, takes its pair with it.
         let kept = pairs.compactMap { pair -> Session.Pair? in
             guard let a = written[pair.first], let b = written[pair.second] else { return nil }
-            return Session.Pair(first: a, second: b, share: Double(pair.share))
+            return Session.Pair(first: a, second: b, share: Double(pair.share),
+                                minimized: pair.minimized.flatMap { written[$0] })
         }
         // Left with none in front, or on one never written (a private tab,
         // a blank one): none in front when it comes back, not its first pin
@@ -4337,6 +4358,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // Yab's own work out of sight (Get to Know): its tabs are never the
         // one in front, whoever asks, a key, a list, the omnibox, a script.
         guard !Agents.shared.sealed(tab) else { return }
+        if pair(of: tab.id)?.minimized == tab.id {
+            restorePane(tab.id)
+            return
+        }
         folderBook.picked(tab)
         folderBook.focused = nil
         cancelTabEdit()
@@ -4974,6 +4999,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
             return
         }
         let going = Set(group.map(\.id))
+        let positions = Dictionary(uniqueKeysWithValues: tabs.enumerated().map { ($0.element.id, $0.offset) })
+        var closedPairs: [Tab.ID: ClosedPair] = [:]
+        for pair in pairs where going.contains(pair.first) && going.contains(pair.second) {
+            guard let first = positions[pair.first], let second = positions[pair.second] else { continue }
+            let saved = ClosedPair(first: first, second: second, share: pair.share,
+                                   minimized: pair.minimized.flatMap { positions[$0] })
+            closedPairs[pair.first] = saved
+            closedPairs[pair.second] = saved
+        }
         var nowhere = false
         // Somewhere to land first, so no tab on its way out is woken just to
         // be closed: the first page after the last one going, or failing that
@@ -5013,7 +5047,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let left = unkept.removeValue(forKey: tab.id)
             if !tab.shy, !agents.sealed(tab), let url = tab.address, !MailPage.isMail(url) {
                 gone.append(Ghost(url: url, title: tab.title, index: index, batch: batch, nest: left ?? tab.nest.flatMap { $0.today ? $0 : nil }, kept: left != nil,
-                                  keptAt: keptAt, history: tab.history, note: tab.note?.saved))
+                                  keptAt: keptAt, history: tab.history, note: tab.note?.saved, split: closedPairs[tab.id]))
             }
             tab.close()
             row.remove(at: index)
@@ -5300,9 +5334,19 @@ final class Browser: NSObject, ObservableObject, Relaying {
             }
         }
         rekeep(Array(zip(back, group)))
+        let restored = Dictionary(uniqueKeysWithValues: zip(group, back).map { ($0.0.index, $0.1.id) })
+        var restoredPairs: [Pair] = []
+        var seen = Set<Int>()
+        for saved in group.compactMap(\.split) where seen.insert(saved.first).inserted {
+            guard let first = restored[saved.first], let second = restored[saved.second],
+                  pair(of: first) == nil, pair(of: second) == nil else { continue }
+            restoredPairs.append(Pair(first: first, second: second, share: saved.share,
+                                      minimized: saved.minimized.flatMap { restored[$0] }))
+        }
+        if !restoredPairs.isEmpty { pairs.append(contentsOf: restoredPairs) }
         guard let last = back.last else { return }
         leaving()
-        activeID = last.id
+        activeID = restoredPairs.first(where: { $0.minimized == last.id }).map { $0.other(than: last.id) } ?? last.id
         gathered = Set(back.map(\.id))
         editing = false
         typed = ""

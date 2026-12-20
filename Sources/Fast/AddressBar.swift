@@ -210,6 +210,8 @@ struct AddressBar: View {
                         .bandControl()
                 }
                 if let leave {
+                    Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
+                        .bandControl()
                     Door(icon: "xmark", help: "Leave Split View", act: leave)
                         .bandControl()
                         // Under the pointer: the half dims and its chip is
