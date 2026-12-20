@@ -28,7 +28,7 @@ enum RoutinePage {
 
 extension Browser {
     func splitRoutine(beside page: Tab) {
-        guard splitFits, pair(of: page.id) == nil, canHost(page),
+        guard splitFits, canHost(page) || pair(of: page.id) != nil,
               tabs.contains(where: { $0 === page }),
               windowPurpose == .normal || windowPurpose == .privateOnly else { return }
         let url = RoutinePage.url(for: page.address)

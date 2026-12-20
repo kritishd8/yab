@@ -82,6 +82,8 @@ enum Session {
         var second: Int
         var share: Double
         var minimized: Int? = nil
+        var more: [Int]? = nil
+        var parked: [Int]? = nil
     }
 
     struct Shape: Codable {

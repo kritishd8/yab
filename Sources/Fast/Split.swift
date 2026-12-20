@@ -33,8 +33,34 @@ struct Pair: Equatable, Codable {
     /// A pane put in the top strip. The pair and its width stay intact.
     var minimized: Tab.ID? = nil
 
-    func contains(_ id: Tab.ID?) -> Bool { id == first || id == second }
-    func other(than id: Tab.ID) -> Tab.ID { id == first ? second : first }
+    /// Additional panes in row order. Nil in older sessions and two-pane splits.
+    var more: [Tab.ID]? = nil
+    var parked: [Tab.ID]? = nil
+
+    var members: [Tab.ID] { [first, second] + (more ?? []) }
+    var resting: [Tab.ID] { (minimized.map { [$0] } ?? []) + (parked ?? []) }
+    var visible: [Tab.ID] { members.filter { !resting.contains($0) } }
+    func contains(_ id: Tab.ID?) -> Bool { id.map { members.contains($0) } ?? false }
+    func other(than id: Tab.ID) -> Tab.ID { members.first { $0 != id && !resting.contains($0) } ?? (id == first ? second : first) }
+
+    mutating func park(_ id: Tab.ID) {
+        guard contains(id), !resting.contains(id) else { return }
+        if minimized == nil { minimized = id } else { parked = (parked ?? []) + [id] }
+    }
+
+    mutating func unpark(_ id: Tab.ID) {
+        if minimized == id {
+            minimized = parked?.first
+            parked = parked.map { Array($0.dropFirst()) }
+        } else { parked?.removeAll { $0 == id } }
+    }
+
+    mutating func arrange(_ ids: [Tab.ID]) {
+        guard ids.count >= 2 else { return }
+        first = ids[0]
+        second = ids[1]
+        more = ids.count > 2 ? Array(ids.dropFirst(2)) : nil
+    }
 
     /// Pairs as a session file keeps them, by where each tab stood in it,
     /// made pairs of the tabs just made from it, `made` by that place. A
@@ -44,12 +70,15 @@ struct Pair: Equatable, Codable {
     static func restore(_ kept: [Session.Pair], made: [Int: Tab.ID]) -> [Pair] {
         var used = Set<Tab.ID>()
         return kept.compactMap { kept in
-            guard let a = made[kept.first], let b = made[kept.second], a != b,
-                  !used.contains(a), !used.contains(b), kept.share.isFinite else { return nil }
-            used.insert(a)
-            used.insert(b)
-            let minimized = kept.minimized.flatMap { made[$0] }.flatMap { $0 == a || $0 == b ? $0 : nil }
-            return Pair(first: a, second: b, share: min(most, max(least, CGFloat(kept.share))), minimized: minimized)
+            let ids = ([kept.first, kept.second] + (kept.more ?? [])).compactMap { made[$0] }
+            guard ids.count == 2 + (kept.more?.count ?? 0), Set(ids).count == ids.count,
+                  ids.allSatisfy({ !used.contains($0) }), kept.share.isFinite else { return nil }
+            used.formUnion(ids)
+            let minimized = kept.minimized.flatMap { made[$0] }.flatMap { ids.contains($0) ? $0 : nil }
+            let parked = (kept.parked ?? []).compactMap { made[$0] }.filter { ids.contains($0) && $0 != minimized }
+            return Pair(first: ids[0], second: ids[1], share: min(most, max(least, CGFloat(kept.share))),
+                        minimized: minimized, more: ids.count > 2 ? Array(ids.dropFirst(2)) : nil,
+                        parked: parked.isEmpty ? nil : parked)
         }
     }
 
@@ -212,18 +241,30 @@ final class SplitBook {
 extension Browser {
     /// The pane parked above the current page, if its pair is in front.
     var minimizedPane: Tab.ID? {
-        if let pendingPane, pair(of: activeID)?.contains(pendingPane) == true { return pendingPane }
-        return pair(of: activeID)?.minimized
+        minimizedPanes.first
+    }
+
+    var minimizedPanes: [Tab.ID] {
+        var ids = pair(of: activeID)?.resting ?? []
+        if let pendingPane, pair(of: activeID)?.contains(pendingPane) == true, !ids.contains(pendingPane) {
+            ids.append(pendingPane)
+        }
+        return ids
     }
 
     func minimizePane(_ id: Tab.ID) {
         guard splitShown, pendingPane == nil, flyingPane == nil,
-              let pair = stagePair, pair.contains(id), pair.minimized == nil,
+              let pair = stagePair, pair.visible.contains(id), pair.visible.count > 1,
               let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
         settleNow()
-        let half = SplitLayout(share: pair.share).frame(for: pair.first == id ? .left : .right, in: splitBook.place)
-        let measured = splitBook.frames[id]
-        let origin = measured.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? half
+        let origin: CGRect
+        if pair.visible.count > 2, let slot = pair.visible.firstIndex(of: id) {
+            let room = splitBook.place
+            let width = max(0, (room.width - CGFloat(pair.visible.count - 1) * Pair.gap) / CGFloat(pair.visible.count))
+            origin = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+        } else {
+            origin = SplitLayout(share: pair.share).frame(for: pair.visible.first == id ? .left : .right, in: splitBook.place)
+        }
         splitBook.paneFlight.park(id, from: origin) { [weak self, weak other] animated in
             guard let self, self.pendingPane == id else { return }
             self.flyingPane = animated ? id : nil
@@ -232,7 +273,7 @@ extension Browser {
                 withAnimation(Motion.reshape) {
                     if self.activeID == id, let other { self.focus(other) }
                     if let index = self.pairs.firstIndex(where: { $0.contains(id) }) {
-                        self.pairs[index].minimized = id
+                        self.pairs[index].park(id)
                     }
                     self.pendingPane = nil
                 }
@@ -241,14 +282,10 @@ extension Browser {
             DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? SplitPaneFlight.duration * 0.28 : 0), execute: finish)
             self.endPaneFlight(id, animated: animated)
         }
-        // The shelf can be inserted while its geometry is still animating.
-        // Give the flight its resting destination immediately, including for
-        // native notes whose editor may be recreated during the transition.
-        let shelfRight = Links.window?.contentView?.bounds.width ?? splitBook.place.maxX
-        let shelf = CGRect(x: shelfRight - Metrics.rim - MinimizedSplitShelf.previewWidth,
-                           y: splitBook.place.minY + 6, width: MinimizedSplitShelf.previewWidth, height: 26)
-        splitBook.paneFlight.shelf(id, at: shelf)
+        // The shelf reports the actual card frame, including its position
+        // beside other previews and the Add button. The flight waits for it.
         withAnimation(Motion.reshape) { pendingPane = id }
+        splitBook.paneFlight.shelfOrder(minimizedPanes)
         let fallback = SplitPaneFlight.placeholder(pane, size: origin.size)
         splitShots[id] = fallback
         if !pane.hasNativePage, pane.builtPage != nil {
@@ -259,13 +296,13 @@ extension Browser {
         } else {
             splitBook.paneFlight.pictured(id, image: fallback)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.pendingPane == id else { return }
             self.splitBook.paneFlight.finishWithoutFlight(id)
         }
         // Picture the pane before its stage is released, including note editors.
         let pictured: @MainActor (NSImage?, Error?) -> Void = { [weak self] image, _ in
-            guard let self, self.pendingPane == id || self.pair(of: id)?.minimized == id, let image else { return }
+            guard let self, self.pendingPane == id || self.pair(of: id)?.resting.contains(id) == true, let image else { return }
             self.splitShots[id] = image
             self.splitBook.paneFlight.pictured(id, image: image)
         }
@@ -276,21 +313,32 @@ extension Browser {
 
     func restorePane(_ id: Tab.ID) {
         guard pendingPane == nil, flyingPane == nil,
-              let index = pairs.firstIndex(where: { $0.minimized == id }),
+              let index = pairs.firstIndex(where: { $0.resting.contains(id) }),
               let pane = tab(id: id) else { return }
         settleNow()
         let pair = pairs[index]
         var room = splitBook.place
-        if minimizedPane == id {
+        var restored = pair
+        restored.unpark(id)
+        let lastWidth = max(0, (room.width - CGFloat(max(0, restored.visible.count - 1)) * Pair.gap) / CGFloat(max(1, restored.visible.count)))
+        if restored.members.count < 3 && restored.resting.isEmpty && lastWidth >= 310 {
             room.origin.y -= MinimizedSplitShelf.height
             room.size.height += MinimizedSplitShelf.height
         }
-        let destination = SplitLayout(share: pair.share).frame(for: pair.first == id ? .left : .right, in: room)
+        let destination: CGRect
+        if restored.visible.count > 2, let slot = restored.visible.firstIndex(of: id) {
+            let count = restored.visible.count
+            let width = max(0, (room.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
+            destination = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+        } else {
+            destination = SplitLayout(share: pair.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
+        }
         let animated = splitBook.paneFlight.restore(id, to: destination, image: splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size))
         flyingPane = animated ? id : nil
         withAnimation(Motion.reshape) {
-            pairs[index].minimized = nil
+            pairs[index].unpark(id)
             if stagePair?.contains(id) == true { focus(pane) } else { select(pane) }
+            restage()
         }
         splitShots[id] = nil
         rememberSplit()
@@ -363,7 +411,9 @@ extension Browser {
     }
 
     /// The page has the room for two halves.
-    var splitFits: Bool { splitBook.place.width >= Pair.room }
+    var splitFits: Bool {
+        splitBook.place.width >= Pair.room || (splitBook.place.width > 0 && pair(of: activeID) != nil)
+    }
 
     /// Whether this tab can take a half of a pair: a tab of yours, loose or
     /// in a folder of yours, neither a pin nor in a pair already, nor in an
@@ -380,7 +430,7 @@ extension Browser {
     func canCarry(_ tab: Tab, beside current: Tab) -> Bool {
         guard tab.id != current.id, splitFits, !tab.bench, !folderBook.theirs(tab), pair(of: tab.id) == nil,
               tabs.contains(where: { $0.id == tab.id }), tab.address != nil else { return false }
-        return !current.bench && pair(of: current.id) == nil
+        return !current.bench && pinPair(of: current.id) == nil
             && !folderBook.theirs(current) && tabs.contains { $0.id == current.id }
     }
 
@@ -459,24 +509,41 @@ extension Browser {
         // Worked out whole, then the row and the pairs each set once: set as
         // it went, each assignment came back here through the other's didSet.
         let ids = Set(tabs.map(\.id))
-        var kept = pairs.filter { ids.contains($0.first) && ids.contains($0.second) }
+        var kept = pairs.compactMap { group -> Pair? in
+            let surviving = group.members.filter { ids.contains($0) }
+            guard surviving.count >= 2 else { return nil }
+            var next = group
+            next.arrange(surviving)
+            if let id = next.minimized, !ids.contains(id) { next.unpark(id) }
+            next.parked = next.parked?.filter { ids.contains($0) }
+            return next
+        }
         var row = tabs
         var moved = false
         for index in kept.indices {
             var pair = kept[index]
-            guard var a = row.firstIndex(where: { $0.id == pair.first }),
-                  var b = row.firstIndex(where: { $0.id == pair.second }) else { continue }
-            // Taken past each other: the row's order says which is left.
-            if b < a {
-                swap(&pair.first, &pair.second)
-                pair.share = 1 - pair.share
+            let members = Set(pair.members)
+            let ordered = row.filter { members.contains($0.id) }.map(\.id)
+            // A missing extra leaves the split without disturbing its other panes.
+            let valid = ordered.filter { ids.contains($0) }
+            guard valid.count >= 2 else { continue }
+            if valid != pair.members {
+                if valid.count == 2 && valid[0] == pair.second && valid[1] == pair.first {
+                    pair.share = 1 - pair.share
+                }
+                pair.arrange(valid)
+                if let id = pair.minimized, !valid.contains(id) { pair.unpark(id) }
+                pair.parked = pair.parked?.filter { valid.contains($0) }
                 kept[index] = pair
-                swap(&a, &b)
             }
-            guard b != a + 1 else { continue }
-            let tab = row.remove(at: b)
-            row.insert(tab, at: a + 1)
-            moved = true
+            guard let at = row.firstIndex(where: { $0.id == valid[0] }) else { continue }
+            let group = row.filter { members.contains($0.id) }
+            let indices = row.indices.filter { members.contains(row[$0].id) }
+            if indices != Array(at..<(at + group.count)) {
+                row.removeAll { members.contains($0.id) }
+                row.insert(contentsOf: group, at: min(at, row.count))
+                moved = true
+            }
         }
         if moved { lay(row) }
         if kept != pairs { pairs = kept }
@@ -515,11 +582,12 @@ extension Browser {
         // tab left had, and the page turns there, not on the other half.
         let shown: [Tab.ID] = stagePair.map { pair in
             // Leaving, one of them may be closed already.
-            [pair.first, pair.second]
+            pair.visible
                 .filter { id in id != splitBook.departing && tabs.contains { $0.id == id } }
-                .sorted { a, _ in a == activeID }
+                .sorted { a, b in a == activeID && b != activeID }
         } ?? activeID.map { [$0] } ?? []
         var next = stages
+        if next.count < max(2, shown.count) { next += Array(repeating: nil, count: max(2, shown.count) - next.count) }
         let preferred = (old ?? activeID).flatMap { id in stages.firstIndex(of: id) }
         for slot in next.indices where !(next[slot].map(shown.contains) ?? false) { next[slot] = nil }
         for id in shown where !next.contains(id) {
@@ -529,13 +597,19 @@ extension Browser {
                 next[free] = id
             }
         }
+        if next.count > max(2, shown.count) {
+            next = next.compactMap { $0 }.map(Optional.some)
+            next += Array(repeating: nil, count: max(2, shown.count) - next.count)
+        }
         if next != stages {
             let gone = stages.compactMap { $0 }.filter { !next.contains($0) }
             // A tab taking a stage over from another takes its frame too:
             // measured where it is drawn, and drawn in the same place, it is
             // not measured again until something moves.
             for slot in next.indices {
-                if let now = next[slot], let was = stages[slot], now != was, splitBook.frames[now] == nil,
+                // Adding a pane can grow `next` beyond the old stage slots.
+                // Only existing slots have a frame to hand over.
+                if stages.indices.contains(slot), let now = next[slot], let was = stages[slot], now != was, splitBook.frames[now] == nil,
                    let frame = splitBook.frames[was] { splitBook.frames[now] = frame }
             }
             stages = next
@@ -571,10 +645,66 @@ extension Browser {
     /// Which part of the room a stage's tab takes.
     func side(of id: Tab.ID) -> Side {
         guard let pair = stagePair, wide != id else { return .whole }
-        return pair.first == id ? .left : .right
+        return pair.visible.first == id ? .left : .right
     }
 
     // MARK: - putting two together
+
+    /// Add a tab to the current split, keeping the group contiguous in the row.
+    /// Unlike replacing a pane, adding never evicts an existing one.
+    private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool) {
+        guard pinPair(of: page.id) == nil, let index = pairs.firstIndex(of: group) else { return }
+        let tab = carried(given)
+        settleNow()
+        cancelTabEdit()
+        editing = false
+        typed = ""
+        var row = tabs.filter { $0.id != tab.id }
+        tab.nest = page.nest
+        tab.kept = page.kept
+        var next = group
+        var order = group.members
+        guard let pane = order.firstIndex(of: page.id) else { return }
+        order.insert(tab.id, at: pane + (leading ? 0 : 1))
+        next.arrange(order)
+        guard let at = row.firstIndex(where: { $0.id == page.id }) else { return }
+        row.insert(tab, at: at + (leading ? 0 : 1))
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            splitBook.keeping = true
+            splitBook.staging = true
+            pairs[index] = next
+            lay(row)
+            activeID = tab.id
+            splitBook.keeping = false
+            splitBook.staging = false
+            restage()
+        }
+        if !tab.wake() { tab.revive() }
+        tab.touch()
+        rememberSplit()
+    }
+
+    /// Remove just one pane from a group, leaving it as a normal tab.
+    func removePane(_ id: Tab.ID, from group: Pair) {
+        guard let index = pairs.firstIndex(of: group) else { return }
+        settleNow()
+        var next = group
+        let remaining = group.members.filter { $0 != id }
+        if remaining.count >= 2 {
+            next.unpark(id)
+            next.arrange(remaining)
+            pairs[index] = next
+        } else {
+            pairs.remove(at: index)
+        }
+        if activeID == id, let other = remaining.first(where: { !next.resting.contains($0) }) ?? remaining.first {
+            activeID = other
+        }
+        restage()
+        rememberSplit()
+    }
 
     /// "Split with Current Tab": `other` beside the tab in front, on its
     /// right, and in front itself once the two have made room.
@@ -586,6 +716,10 @@ extension Browser {
     /// stopped it is given its new size, once.
     func split(_ given: Tab, with page: Tab, leading: Bool = false, initialShare: CGFloat = 0.5) {
         guard canCarry(given, beside: page) else { return }
+        if let group = pair(of: page.id) {
+            appendPane(given, to: group, beside: page, leading: leading)
+            return
+        }
         let other = carried(given)
         // A pin or a kept page in front stays where it is too: a copy of it
         // among today's makes the pair, as Arc does.
@@ -904,7 +1038,8 @@ extension Browser {
     /// Whether the page in front can take a half: as `canPlace`, or a pin,
     /// whose copy goes in while it stays in the grid (`carried`).
     func canHost(_ page: Tab) -> Bool {
-        canPlace(page) || (page.pin != nil && !page.bench && !folderBook.theirs(page)
+        if let _ = pair(of: page.id) { return !page.bench && pinPair(of: page.id) == nil && !folderBook.theirs(page) }
+        return canPlace(page) || (page.pin != nil && !page.bench && !folderBook.theirs(page)
             && pair(of: page.id) == nil && page.address != nil && tabs.contains { $0.id == page.id })
     }
 
@@ -980,7 +1115,8 @@ extension Browser {
         case .instead(let partner):
             guard let both = pair(of: current.id), pair(of: tab.id) == nil, !tab.bench,
                   !folderBook.theirs(tab), tab.address != nil else { return select(tab) }
-            replace(partner, in: both, with: carried(tab))
+            _ = partner
+            split(tab, with: current)
         }
     }
 
@@ -997,7 +1133,8 @@ extension Browser {
         if source.id != activeID { select(source) }
         let opened = open(url, foreground: false, from: source, linked: true)
         if let both = pair(of: source.id) {
-            replace(both.other(than: source.id), in: both, with: opened)
+            _ = both
+            split(opened, with: source)
         } else {
             split(opened, with: source)
         }
@@ -1021,7 +1158,8 @@ extension Browser {
               tabs.contains(where: { $0 === page }) else { return false }
         if let both = pair(of: page.id) {
             let opened = open(url, foreground: false, from: page)
-            replace(both.other(than: page.id), in: both, with: opened)
+            _ = both
+            split(opened, with: page)
             return true
         }
         guard canHost(page) else { return false }
@@ -1043,8 +1181,12 @@ extension Browser {
             split(tab, with: current, leading: side == .left)
         case .instead(let id):
             guard let pair = stagePair, pair.contains(id) else { return }
-            // A pin stays in the grid: a copy of its page takes the half.
-            replace(id, in: pair, with: tab.pin != nil ? carried(tab) : tab)
+            if pair.contains(tab.id) {
+                swapPanes(tab.id, id)
+            } else {
+                // A pin stays in the grid: a copy of its page takes the half.
+                replace(id, in: pair, with: tab.pin != nil ? carried(tab) : tab)
+            }
         case .swap:
             guard let pair = stagePair, pair.contains(tab.id) else { SplitDeck.shared.land(); return }
             swapHalves(pair)
@@ -1065,15 +1207,20 @@ extension Browser {
     /// regrouped travel to their slots; each is made its new width once, when
     /// that is over.
     func swapHalves(_ pair: Pair) {
+        swapPanes(pair.first, pair.second)
+    }
+
+    func swapPanes(_ first: Tab.ID, _ second: Tab.ID) {
+        guard first != second, let pair = stagePair, pair.contains(first), pair.contains(second) else { return }
         settleNow()
         // Move the live card as one surface. Moving only the WebKit layer
         // leaves its SwiftUI band at the destination while the page travels.
         if let window = BrowserWindows.shared.window(for: self),
-           let a = tabs.firstIndex(where: { $0.id == pair.first }),
-           let b = tabs.firstIndex(where: { $0.id == pair.second }) {
+           let a = tabs.firstIndex(where: { $0.id == first }),
+           let b = tabs.firstIndex(where: { $0.id == second }) {
             let cards = PeekSurfaceView.inWindow(window)
             let origins = cards.mapValues { $0.convert($0.bounds.origin, to: nil) }
-            if origins[pair.first] != nil, origins[pair.second] != nil {
+            if origins[first] != nil, origins[second] != nil {
                 var still = Transaction()
                 still.disablesAnimations = true
                 withTransaction(still) {
@@ -1087,7 +1234,7 @@ extension Browser {
                     window.contentView?.layoutSubtreeIfNeeded()
                     let current = PeekSurfaceView.inWindow(window)
                     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-                    for id in [pair.first, pair.second] {
+                    for id in [first, second] {
                         guard let card = current[id], let parent = card.superview,
                               let layer = card.layer, let old = origins[id] else { continue }
                         let from = parent.convert(old, from: nil)
@@ -1106,8 +1253,8 @@ extension Browser {
         }
         // Carried by the deck, pictures of the two over pages laid out at
         // once: no hold, no pass to hold them and none to let go.
-        if SplitDeck.shared.canCarrySwap, let a = tabs.firstIndex(where: { $0.id == pair.first }),
-           let b = tabs.firstIndex(where: { $0.id == pair.second }) {
+        if SplitDeck.shared.canCarrySwap, let a = tabs.firstIndex(where: { $0.id == first }),
+           let b = tabs.firstIndex(where: { $0.id == second }) {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) {
@@ -1124,8 +1271,8 @@ extension Browser {
         still.disablesAnimations = true
         withTransaction(still) { splitting = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [self] in
-            guard splitBook.turns == turn, let a = tabs.firstIndex(where: { $0.id == pair.first }),
-                  let b = tabs.firstIndex(where: { $0.id == pair.second }) else {
+            guard splitBook.turns == turn, let a = tabs.firstIndex(where: { $0.id == first }),
+                  let b = tabs.firstIndex(where: { $0.id == second }) else {
                 withTransaction(still) { splitting = false }
                 return
             }
@@ -1144,6 +1291,31 @@ extension Browser {
     /// `tab` in place of the half `id`, and in front: the half it takes
     /// stays a tab, just after the pair in the row.
     func replace(_ id: Tab.ID, in pair: Pair, with tab: Tab) {
+        if pair.members.count > 2 {
+            guard let index = pairs.firstIndex(of: pair), let old = tabs.first(where: { $0.id == id }),
+                  canPlace(tab) || !tabs.contains(where: { $0.id == tab.id }) else { return }
+            settleNow()
+            var row = tabs.filter { $0.id != tab.id }
+            guard let at = row.firstIndex(where: { $0.id == id }) else { return }
+            row[at] = tab
+            let last = row.lastIndex { pair.contains($0.id) || $0.id == tab.id } ?? at
+            row.insert(old, at: last + 1)
+            var next = pair
+            next.unpark(id)
+            next.arrange(pair.members.map { $0 == id ? tab.id : $0 })
+            splitBook.keeping = true
+            splitBook.staging = true
+            pairs[index] = next
+            lay(row)
+            activeID = tab.id
+            splitBook.keeping = false
+            splitBook.staging = false
+            restage(from: id)
+            if !tab.wake() { tab.revive() }
+            tab.touch()
+            rememberSplit()
+            return
+        }
         // A copy of a pin or a kept page (`carried`) is not in the row yet.
         let copy = tab.pin == nil && !tabs.contains { $0.id == tab.id }
         guard canPlace(tab) || copy, let index = pairs.firstIndex(of: pair),
@@ -1191,6 +1363,11 @@ extension Browser {
     /// tab, just after the other in the row; the other takes the width.
     func leaveSplit(_ id: Tab.ID) {
         guard let pair = pair(of: id) else { return }
+        if pair.members.count > 2 {
+            splitHint.leaving = nil
+            removePane(id, from: pair)
+            return
+        }
         // A half of a pinned pair: put down, the square keeps both
         // (PinPairs.swift).
         if pinPair(of: id) != nil, let half = tab(id: id) {
@@ -1440,6 +1617,7 @@ struct SplitLayout: Layout {
     /// Room made beside a lone page (SplitPreview): the side the carried
     /// tab would take; the page is placed in the other.
     var room: Side? = nil
+    var panes: [Tab.ID] = []
 
     struct Place: LayoutValueKey {
         static let defaultValue: Side = .whole
@@ -1450,6 +1628,10 @@ struct SplitLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        if panes.count > 2 {
+            ManySplitLayout(count: panes.count).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+            return
+        }
         for view in subviews {
             var side = view[Place.self]
             if let room, side == .whole, subviews.count == 1 { side = room == .left ? .right : .left }
@@ -1470,6 +1652,28 @@ struct SplitLayout: Layout {
         case .left: return CGRect(x: bounds.minX, y: bounds.minY, width: left, height: bounds.height)
         case .right: return CGRect(x: bounds.minX + left + gap, y: bounds.minY, width: available - left, height: bounds.height)
         case .gap: return CGRect(x: bounds.minX + left, y: bounds.minY, width: gap, height: bounds.height)
+        }
+    }
+}
+
+/// Equal-width panes in a group of three or more. The two-pane layout keeps
+/// its draggable divider and saved share.
+struct ManySplitLayout: Layout {
+    struct Pane: LayoutValueKey { static let defaultValue = 0 }
+    var count: Int
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let n = max(1, count)
+        let gap = min(Pair.gap, bounds.width / CGFloat(max(1, n - 1)))
+        let width = max(0, (bounds.width - gap * CGFloat(n - 1)) / CGFloat(n))
+        for view in subviews {
+            let index = min(n - 1, max(0, view[Pane.self]))
+            let x = bounds.minX + CGFloat(index) * (width + gap)
+            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
         }
     }
 }
@@ -1537,14 +1741,13 @@ extension View {
 struct MinimizedSplitShelf: View {
     static let height: CGFloat = 26 + 2 * 6
     static let previewWidth: CGFloat = 80
+    static let spacing: CGFloat = 8
     let browser: Browser
     @ObservedObject var tab: Tab
     @State private var hovering = false
 
     var body: some View {
-        HStack {
-            Spacer()
-            Button {
+        Button {
                 browser.restorePane(tab.id)
             } label: {
                 ZStack(alignment: .topLeading) {
@@ -1592,12 +1795,8 @@ struct MinimizedSplitShelf: View {
             .keyTip("Restore \(tab.label)")
             .accessibilityLabel("Restore \(tab.label)")
             .globalFrame(true) { [book = browser.splitBook, id = tab.id] frame in
-                book.paneFlight.shelf(id, at: frame)
+                book.paneFlight.card(id, at: frame)
             }
-        }
-        .padding(.horizontal, Metrics.rim)
-        .padding(.vertical, 6)
-        .onDisappear { [book = browser.splitBook, id = tab.id] in book.paneFlight.unShelf(id) }
     }
 }
 
@@ -1605,13 +1804,16 @@ struct SplitRoom<Content: View>: View {
     @ObservedObject var drag: SplitDrag
     @ObservedObject var preview: SplitPreview
     let share: CGFloat
+    var panes: [Tab.ID] = []
     let book: SplitBook
     /// The room changed width: the window's least width follows.
     let measured: () -> Void
     @ViewBuilder let content: Content
 
     var body: some View {
-        SplitLayout(share: drag.share ?? share, room: preview.room) { content }
+        // Keep the same layout container as panes are parked or restored.
+        // Switching layout types recreates the native page hosts.
+        SplitLayout(share: drag.share ?? share, room: preview.room, panes: panes) { content }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book] in
                 let wider = book.room != $0.width
                 book.room = $0.width

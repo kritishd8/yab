@@ -43,8 +43,8 @@ final class ShortNames: ObservableObject {
     /// What a kept tab's row says in place of its title, or nil for the
     /// title as it is. The rule's answer at once; the model's once it has
     /// one, the tab told so it draws again.
-    func name(for tab: Tab) -> String? {
-        guard Self.enabled, tab.kept, tab.name == nil, tab.live == nil, let url = tab.address, let host = url.host(), !tab.title.isEmpty else { return nil }
+    func name(for tab: Tab, inSplit: Bool = false) -> String? {
+        guard Self.enabled, (tab.kept || inSplit), tab.name == nil, tab.live == nil, let url = tab.address, let host = url.host(), !tab.title.isEmpty else { return nil }
         let ruled = MarkdownLink.title(tab.title, host: host)
         guard ruled.count > Self.long else { return ruled == tab.title ? nil : ruled }
         let key = Self.key(url, ruled)

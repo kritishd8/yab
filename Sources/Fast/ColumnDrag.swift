@@ -765,14 +765,14 @@ final class ColumnHand: NSObject {
 
     private func alone(_ held: Tab) -> [Tab] {
         guard let browser, let pair = browser.pair(of: held.id), pair.first == held.id else { return looseTabs }
-        return looseTabs.filter { $0.id != pair.second }
+        return looseTabs.filter { $0.id == pair.first || !pair.contains($0.id) }
     }
 
     private var pairRows: [Int]? {
         guard let browser, !browser.pairs.isEmpty else { return nil }
         var row = -1
         return looseTabs.map { tab in
-            if browser.pair(of: tab.id)?.second != tab.id { row += 1 }
+            if browser.pair(of: tab.id).map({ $0.first != tab.id }) != true { row += 1 }
             return max(0, row)
         }
     }
@@ -2022,7 +2022,7 @@ final class ColumnHand: NSObject {
     /// The row's tabs: a pair row's two, first and second, or the one.
     private func withMate(_ tab: Tab) -> [Tab.ID] {
         guard let browser, let pair = browser.pair(of: tab.id), pair.first == tab.id, browser.tab(id: pair.second) != nil else { return [tab.id] }
-        return [pair.first, pair.second]
+        return pair.members
     }
 
     private func gather(_ ids: [Tab.ID], held tab: Tab, index: Int, at point: CGPoint) {

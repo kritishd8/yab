@@ -1030,9 +1030,50 @@ struct ContentView: View {
                     // sliding beneath floating chrome is a browser showing off,
                     // and it costs a compositing pass.
                     Color.clear.frame(height: band)
-                    if let id = browser.minimizedPane, let tab = browser.tab(id: id) {
-                        MinimizedSplitShelf(browser: browser, tab: tab)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                        .overlay(alignment: .bottom) {
+                            Color.clear.frame(height: 1)
+                                .globalFrame(true) { [book = browser.splitBook] frame in
+                                    book.paneFlight.shelfRail(CGRect(
+                                        x: frame.minX + Metrics.rim, y: frame.maxY + 6,
+                                        width: max(0, frame.width - 2 * Metrics.rim - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
+                                        height: 26
+                                    ))
+                                }
+                        }
+                    if browser.splitAddAtTop || !browser.minimizedPanes.isEmpty {
+                        HStack(spacing: SplitAddDoor.shelfGap) {
+                            Spacer(minLength: 0)
+                            ScrollViewReader { scroll in
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: MinimizedSplitShelf.spacing) {
+                                        ForEach(browser.minimizedPanes, id: \.self) { id in
+                                            if let tab = browser.tab(id: id) {
+                                                MinimizedSplitShelf(browser: browser, tab: tab)
+                                                    .id(id)
+                                            }
+                                        }
+                                    }
+                                }
+                                .defaultScrollAnchor(.trailing)
+                                .defaultScrollAnchor(.trailing, for: .alignment)
+                                .frame(height: 26)
+                                .globalFrame(true) { [book = browser.splitBook] frame in
+                                    book.paneFlight.shelfArea(frame)
+                                }
+                                .onChange(of: browser.minimizedPanes, initial: true) { _, ids in
+                                    browser.splitBook.paneFlight.shelfOrder(ids)
+                                    if let last = ids.last { scroll.scrollTo(last, anchor: .trailing) }
+                                }
+                                .onDisappear { browser.splitBook.paneFlight.clearShelf() }
+                            }
+                            if browser.splitAddAtTop, let tab = browser.active {
+                                SplitAddDoor(browser: browser, tab: tab, inBand: true, atTop: true)
+                            }
+                        }
+                        .padding(.horizontal, Metrics.rim)
+                        .padding(.vertical, 6)
+                        .frame(height: MinimizedSplitShelf.height)
+                        .transition(.opacity)
                     }
 
                     // Room for the bookmarks, when they are up. The row
@@ -1065,17 +1106,18 @@ struct ContentView: View {
                         // ran again at every navigation for it.
                         let devHere = (!Narrow.dev || browser.devOpen || browser.devMoving) && browser.toolsFront != nil
                         DevRoom(open: devHere && browser.devOpen && !browser.devDetached, side: browser.devSide, rim: devRim, height: devSize.height, width: devSize.width) {
-                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, book: browser.splitBook, measured: { browser.floorWindow() }) {
+                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, panes: browser.stagePair?.visible ?? [], book: browser.splitBook, measured: { browser.floorWindow() }) {
                             // Keep each native card and note editor with its tab
                             // when the two slots exchange places.
                             ForEach(browser.stages.compactMap { $0 }, id: \.self) { id in
                                 if let tab = browser.tabs.first(where: { $0.id == id }) {
                                     half(tab)
                                         .layoutValue(key: SplitLayout.Place.self, value: browser.side(of: id))
+                                        .layoutValue(key: ManySplitLayout.Pane.self, value: browser.stagePair?.visible.firstIndex(of: id) ?? 0)
                                         .zIndex(browser.wide == id ? 1 : 0)
                                 }
                             }
-                            if browser.splitShown {
+                            if browser.splitShown && (browser.stagePair?.visible.count ?? 0) == 2 {
                                 SplitDivider(browser: browser, drag: browser.splitDrag, flat: !laid)
                                     .layoutValue(key: SplitLayout.Place.self, value: .gap)
                                     .zIndex(2)
@@ -1397,7 +1439,6 @@ struct ContentView: View {
         }
         .background { pagePaper(tab).transaction { if browser.splitRooming { $0.animation = nil } } }
         }
-        .opacity(browser.flyingPane == tab.id ? 0 : 1)
         // Where each half is, for a click to say which one it fell in.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book = browser.splitBook, id = tab.id] in
             book.frames[id] = $0
@@ -1494,7 +1535,7 @@ struct ContentView: View {
     private var laid: Bool { carded && !(browser.fullScreen && browser.tabsAway && !browser.pageShared) }
 
     /// The page's corners: a card's, or none, edge to edge.
-    private var corner: CGFloat { laid ? Backdrop.corner : 0 }
+    private var corner: CGFloat { laid || browser.splitShown ? Backdrop.corner : 0 }
 
     /// The page, laid on the backdrop, the same way in from every edge that
     /// has nothing of ours along it. The strip already holds the top, and
@@ -1505,7 +1546,7 @@ struct ContentView: View {
         let inset = Backdrop.inset
         let left = browser.flank == .left
         return EdgeInsets(
-            top: band == 0 && shelfRoom == 0 && browser.minimizedPane == nil ? inset : 0,
+            top: band == 0 && shelfRoom == 0 && browser.minimizedPanes.isEmpty && !browser.splitAddAtTop ? inset : 0,
             leading: left ? max(0, inset - browser.sideShown) : inset,
             bottom: inset,
             trailing: left ? inset : max(0, inset - browser.sideShown)
