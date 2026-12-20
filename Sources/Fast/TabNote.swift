@@ -118,7 +118,7 @@ extension Browser {
 
     /// Create an ordinary note tab and pair it with the current page.
     func splitNote(beside page: Tab) {
-        guard splitFits, pair(of: page.id) == nil, canHost(page),
+        guard splitFits, canHost(page) || pair(of: page.id) != nil,
               tabs.contains(where: { $0 === page }),
               windowPurpose == .normal || windowPurpose == .privateOnly else { return }
         let shy = privateBrowsing

@@ -2,9 +2,12 @@ import SwiftUI
 
 /// The same actions are available from the address band and the sidebar plate.
 struct SplitAddDoor: View {
+    static let topWidth: CGFloat = 64
+    static let shelfGap: CGFloat = 10
     let browser: Browser
     let tab: Tab
     let inBand: Bool
+    var atTop = false
     @State private var showing = false
     @State private var hovering = false
     @State private var search = ""
@@ -47,6 +50,7 @@ struct SplitAddDoor: View {
                 }
                 .foregroundStyle(buttonInk)
                 .padding(.horizontal, 10)
+                .frame(width: atTop ? Self.topWidth : nil)
                 .frame(height: 26)
                 .background(Color(nsColor: spaceColor), in: Capsule())
                 .overlay(Capsule().strokeBorder(buttonInk.opacity(0.15), lineWidth: 1))
@@ -64,8 +68,13 @@ struct SplitAddDoor: View {
         .onHover { hovering = $0 }
         .accessibilityLabel("Add to Split View")
         .onReceive(NotificationCenter.default.publisher(for: .openSplitAdd)) { notice in
-            guard let owner = notice.object as? Browser, owner === browser, browser.activeID == tab.id,
-                  inBand == (tab.hasNativePage || !browser.prefs.sidebar) else { return }
+            guard let owner = notice.object as? Browser, owner === browser,
+                  atTop == browser.splitAddAtTop else { return }
+            if !atTop && browser.splitShown {
+                guard browser.stagePair?.visible.last == tab.id else { return }
+            } else {
+                guard browser.activeID == tab.id, atTop || inBand == (tab.hasNativePage || !browser.prefs.sidebar) else { return }
+            }
             search = ""
             customizing = false
             editingCustom = nil
@@ -730,9 +739,31 @@ extension Notification.Name {
 }
 
 extension Browser {
+    /// Width available to each visible pane in the current split.
+    func splitBandWidth(_ id: Tab.ID) -> CGFloat {
+        guard let group = stagePair, group.visible.contains(id), group.visible.count > 1 else {
+            return splitBook.place.width
+        }
+        let count = group.visible.count
+        return max(0, (splitBook.place.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
+    }
+
+    var splitAddAtTop: Bool {
+        guard let group = pair(of: activeID) else { return false }
+        return group.members.count >= 3 || !group.resting.isEmpty
+            || pendingPane.map { group.contains($0) } == true
+            || flyingPane.map { group.contains($0) } == true
+            || (group.visible.last.map { splitBandWidth($0) < 310 } ?? false)
+    }
+
+    func compactSplitBand(_ id: Tab.ID) -> Bool {
+        guard let group = stagePair, group.visible.contains(id), group.visible.count > 1 else { return false }
+        return splitBandWidth(id) < 420
+    }
+
     var canAddToSplit: Bool {
-        guard let tab = active, !tab.isBlank, splitFits, pair(of: tab.id) == nil else { return false }
-        return canHost(tab)
+        guard let tab = active, !tab.isBlank, splitFits else { return false }
+        return canHost(tab) || (pair(of: tab.id) != nil && pinPair(of: tab.id) == nil)
     }
 
     func requestSplitAdd() {

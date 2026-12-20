@@ -30,23 +30,51 @@ struct NoteEditor: View {
                 } else {
                     Spacer()
                 }
+                let compact = carriedTab.map { (browser?.splitBandWidth($0.id) ?? .infinity) < 310 && browser?.side(of: $0.id) != .whole } ?? false
                 tool("Aa", label: "Text formatting") { formats.toggle() }
                     .popover(isPresented: $formats, arrowEdge: .top) {
                         NoteFormats(note: note) { formats = false }
                             .modifier(ActionMenuGlass())
                     }
-                tool("checklist", label: "Checklist") { note.editor?.run("check") }
-                tool("tablecells", label: "Insert table") { note.editor?.run("table") }
-                tool("doc.on.doc", label: "Copy note") {
-                    note.editor?.export("copy")
+                if compact, let tab = carriedTab, let browser {
+                    Menu {
+                        Button("Checklist") { note.editor?.run("check") }
+                        Button("Insert table") { note.editor?.run("table") }
+                        Button("Copy note") { note.editor?.export("copy") }
+                        Button("Save Markdown") { note.editor?.export("save") }
+                        Divider()
+                        if browser.splitBandWidth(tab.id) < 190 {
+                            Button("Minimize") { browser.minimizePane(tab.id) }
+                            Button("Close split", action: close)
+                        }
+                    } label: {
+                        Symbol("ellipsis", size: 15, weight: .semibold)
+                            .frame(width: 24, height: 24)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Note pane controls")
+                    if browser.splitBandWidth(tab.id) >= 190 {
+                        tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
+                        tool("xmark", label: "Close split", action: close)
+                    }
+                } else {
+                    tool("checklist", label: "Checklist") { note.editor?.run("check") }
+                    tool("tablecells", label: "Insert table") { note.editor?.run("table") }
+                    tool("doc.on.doc", label: "Copy note") {
+                        note.editor?.export("copy")
+                    }
+                    tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
+                    if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
+                        tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
+                        tool("xmark", label: "Close split", action: close)
+                    }
                 }
-                tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
-                if let tab = carriedTab, let browser, browser.canHost(tab), !browser.splitShown, browser.minimizedPane == nil {
+                if let tab = carriedTab, let browser,
+                   ((!browser.splitShown && browser.canHost(tab)) || browser.stagePair?.visible.last == tab.id),
+                   !browser.splitAddAtTop {
                     SplitAddDoor(browser: browser, tab: tab, inBand: true)
-                }
-                if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
-                    tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
-                    tool("xmark", label: "Close split", action: close)
                 }
             }
             .padding(.horizontal, bandHeight == nil ? 16 : 8)

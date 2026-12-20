@@ -331,6 +331,15 @@ final class SplitDeck {
     // MARK: - where it can go
 
     private static func targets(for tab: Tab, in browser: Browser) -> [Target] {
+        if let pair = browser.stagePair, pair.members.count > 2 {
+            let panes = pair.visible.compactMap { id -> (Tab.ID, CGRect)? in
+                guard let frame = browser.splitBook.frames[id], frame.width > 0 else { return nil }
+                return (id, frame)
+            }
+            return panes.filter { $0.0 != tab.id }.map {
+                Target(over: $0.1, card: $0.1, drop: .instead($0.0))
+            }
+        }
         if let pair = browser.stagePair, let (left, right) = browser.halves() {
             let halves = [(pair.first, left), (pair.second, right)]
             if pair.contains(tab.id) {
@@ -879,6 +888,13 @@ final class SplitDeck {
             fadeOut(after: 0)
             return
         case .instead(let id):
+            if let source = landing.tab?.id, browser.stagePair?.contains(source) == true,
+               browser.stagePair?.contains(id) == true {
+                showZone(nil)
+                ownVeil(false)
+                fadeOut(after: 0)
+                return
+            }
             fly(id, from: landing.card, in: sky)
         case .beside:
             break
@@ -1382,7 +1398,10 @@ final class SplitDeck {
 final class SplitPaneFlight {
     static let duration: TimeInterval = 0.42
     private var parked: (id: Tab.ID, frame: CGRect)?
-    private var thumbnail: (id: Tab.ID, frame: CGRect)?
+    private var shelf: CGRect = .zero
+    private var rail: CGRect = .zero
+    private var order: [Tab.ID] = []
+    private var cards: [Tab.ID: CGRect] = [:]
     private var picture: (id: Tab.ID, image: NSImage)?
     private var started: ((Bool) -> Void)?
     private var overlay: NSPanel?
@@ -1501,14 +1520,49 @@ final class SplitPaneFlight {
         flyToShelf()
     }
 
-    func shelf(_ id: Tab.ID, at frame: CGRect) {
+    func shelfArea(_ frame: CGRect) {
         guard frame.width > 0, frame.height > 0 else { return }
-        thumbnail = (id, frame)
+        shelf = frame
         flyToShelf()
     }
 
-    func unShelf(_ id: Tab.ID) {
-        if thumbnail?.id == id { thumbnail = nil }
+    /// The reserved preview lane, measured from the window's top edge even
+    /// when the shelf is not yet on screen. Add has its own fixed slot.
+    func shelfRail(_ frame: CGRect) {
+        guard frame.width > 0 else { return }
+        rail = frame
+        flyToShelf()
+    }
+
+    func shelfOrder(_ ids: [Tab.ID]) {
+        order = ids
+        cards = cards.filter { ids.contains($0.key) }
+        flyToShelf()
+    }
+
+    func clearShelf() {
+        shelf = .zero
+        order = []
+        cards = [:]
+    }
+
+    func card(_ id: Tab.ID, at frame: CGRect) {
+        guard frame.width > 0, frame.height > 0 else { return }
+        cards[id] = frame
+    }
+
+    /// A newly parked pane is appended at the trailing edge. Its button
+    /// need not have mounted yet: the viewport already excludes Add.
+    private func target(_ id: Tab.ID, trailing: Bool = false) -> CGRect? {
+        let lane = trailing && rail.width > 0 ? rail : (shelf.width > 0 ? shelf : rail)
+        guard lane.width >= MinimizedSplitShelf.previewWidth, lane.height > 0,
+              let slot = order.firstIndex(of: id) else { return nil }
+        if !trailing, let card = cards[id], lane.insetBy(dx: -1, dy: -1).contains(card) { return card }
+        let width = MinimizedSplitShelf.previewWidth
+        let step = width + MinimizedSplitShelf.spacing
+        let x = lane.maxX - width - CGFloat(order.count - 1 - slot) * step
+        let frame = CGRect(x: x, y: lane.minY, width: width, height: lane.height)
+        return lane.insetBy(dx: -1, dy: -1).contains(frame) ? frame : nil
     }
 
     func finishWithoutFlight(_ id: Tab.ID) {
@@ -1521,10 +1575,10 @@ final class SplitPaneFlight {
     }
 
     private func flyToShelf() {
-        guard let parked, let thumbnail, let picture,
-              parked.id == thumbnail.id, parked.id == picture.id else { return }
+        guard let parked, let thumbnail = target(parked.id, trailing: true), let picture,
+              parked.id == picture.id else { return }
         self.parked = nil
-        let animated = fly(parked.id, image: picture.image, from: parked.frame, to: thumbnail.frame, minimizing: true)
+        let animated = fly(parked.id, image: picture.image, from: parked.frame, to: thumbnail, minimizing: true)
         let completion = started
         started = nil
         DispatchQueue.main.async { completion?(animated) }
@@ -1534,7 +1588,7 @@ final class SplitPaneFlight {
         parked = nil
         picture = nil
         started = nil
-        guard thumbnail?.id == id, let from = thumbnail?.frame, let image else { stop(); return false }
+        guard let from = target(id), let image else { stop(); return false }
         return fly(id, image: image, from: from, to: frame, minimizing: false)
     }
 

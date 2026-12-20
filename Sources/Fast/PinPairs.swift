@@ -74,7 +74,7 @@ extension Browser {
     /// a pinned pair with a half put down, which leaves `id` alone.
     func shownPair(of id: Tab.ID?) -> Pair? {
         guard let pair = pair(of: id) else { return nil }
-        if pair.minimized != nil { return nil }
+        if pair.visible.count < 2 { return nil }
         if pinPair(of: id) != nil, [pair.first, pair.second].contains(where: { tab(id: $0)?.pairRest == true }) { return nil }
         return pair
     }
@@ -85,6 +85,7 @@ extension Browser {
     /// pin: two pins put side by side pin as one square of the two
     /// (feedback #349). A kept or filed tab's copy is pinned itself.
     func canPinPair(_ pair: Pair) -> Bool {
+        guard pair.members.count == 2 else { return false }
         guard let a = tab(id: pair.first), let b = tab(id: pair.second) else { return false }
         func pinnable(_ tab: Tab) -> Bool {
             guard tab.pin == nil, !tab.bench, !tab.isBlank, tab.address != nil else { return false }

@@ -585,11 +585,11 @@ struct SideBar: View {
     /// from what was drawn rather than measured: a measurement would arrive a
     /// frame late, and for one frame the whole column would drag the window.
     private var rowsEnd: CGFloat {
-        var rows = browser.tabs.count - browser.pinnedCount + folders.extra + (carry.map { $0.toPins ? -1 : 1 } ?? 0) - browser.pairs.count
+        var rows = browser.tabs.count - browser.pinnedCount + folders.extra + (carry.map { $0.toPins ? -1 : 1 } ?? 0) - browser.pairs.reduce(0) { $0 + $1.members.count - 1 }
             + (lineComing == nil ? 0 : 1)
         if let herd, !herd.landed { rows -= herd.ids.count - (herd.index == nil ? 0 : 1) }
         // A pair's second has no row of its own, as `pairs.count` says.
-        rows -= browser.dustFolded.filter { browser.pair(of: $0)?.second != $0 }.count + browser.dustFoldedRows.count
+        rows -= browser.dustFolded.filter { id in browser.pair(of: id).map { $0.first == id } ?? true }.count + browser.dustFoldedRows.count
         let loose = CGFloat(max(0, rows)) * (SideBar.row + SideBar.gap)
         // New Tab's row: the line's second, or its own over the rows.
         return top + pinBlock(count: shownPins) + nameBlock + loose + (folders.lined ? 0 : SideBar.row + SideBar.gap) + 8
@@ -883,7 +883,7 @@ struct SideBar: View {
             let lineShown = source.lineShown
             ForEach(source.slots) { cell in
                 let step = SideBar.row + SideBar.gap
-                if let tab = cell.tab, rows != nil, let pair = browser.pair(of: tab.id), pair.second == tab.id {
+                if let tab = cell.tab, rows != nil, let pair = browser.pair(of: tab.id), pair.first != tab.id {
                     // Its first's row holds it, beside it (see PairRow).
                     Color.clear.frame(height: 0)
                 } else if let tab = cell.tab {
@@ -1059,7 +1059,7 @@ struct SideBar: View {
         guard !browser.pairs.isEmpty else { return nil }
         var row = -1
         return looseTabs.map { tab in
-            if browser.pair(of: tab.id)?.second != tab.id { row += 1 }
+            if browser.pair(of: tab.id).map { $0.first != tab.id } != true { row += 1 }
             return max(0, row)
         }
     }
@@ -1143,7 +1143,7 @@ struct SideBar: View {
     /// placed as the one row it is drawn as.
     private func alone(_ held: Tab) -> [Tab] {
         guard let pair = browser.pair(of: held.id), pair.first == held.id else { return looseTabs }
-        return looseTabs.filter { $0.id != pair.second }
+        return looseTabs.filter { $0.id == pair.first || !pair.contains($0.id) }
     }
 
     private func drawnRow(_ tab: Tab, index: Int) -> Int {
@@ -1175,7 +1175,7 @@ struct SideBar: View {
         // for the folder's own row drawn in it.
         let joined = !browser.pairs.isEmpty
         var cells = looseTabs.enumerated().compactMap { index, tab -> Slot? in
-            if joined, browser.pair(of: tab.id)?.second == tab.id { return nil }
+            if joined, browser.pair(of: tab.id).map { $0.first != tab.id } == true { return nil }
             if let place = folders.place(of: tab), !place.shown, !place.listed, !place.head { return nil }
             return Slot(tab: tab, index: index)
         }
@@ -1399,7 +1399,7 @@ struct SideBar: View {
                     withAnimation(Motion.settle) { target = from }
                     // A pair row goes as the pair (#259).
                     let pair = browser.pair(of: tab.id).flatMap { $0.first == tab.id && browser.tab(id: $0.second) != nil ? $0 : nil }
-                    gather(pair.map { [$0.first, $0.second] } ?? [tab.id], held: tab, index: index, step: step, at: value)
+                    gather(pair.map { $0.members } ?? [tab.id], held: tab, index: index, step: step, at: value)
                     herdMove(to: value.location, step: step)
                     return
                 }
@@ -2275,7 +2275,7 @@ struct SideBar: View {
     /// Below the last row, or, with the column full of them, near its foot,
     /// where the space's capsule is.
     private func belowRows(_ y: CGFloat) -> Bool {
-        let rowsEnd = rowsTop + CGFloat(looseTabs.count + folders.extra - browser.pairs.count
+        let rowsEnd = rowsTop + CGFloat(looseTabs.count + folders.extra - browser.pairs.reduce(0) { $0 + $1.members.count - 1 }
             + (folders.lined ? 0 : 1)) * (SideBar.row + SideBar.gap) + 8
         return y > min(rowsEnd, columnHeight - SideBar.footHeight - 24)
     }
@@ -2924,8 +2924,8 @@ struct PagedSpace: View, Equatable {
                                 if let pair = row.pairs.first(where: { $0.first == tab.id }),
                                    let other = row.tabs.first(where: { $0.id == pair.second }) {
                                     PairRow(browser: browser, prefs: prefs, first: tab, second: other,
-                                            shown: row.active == tab.id || row.active == other.id)
-                                } else if !row.pairs.contains(where: { $0.second == tab.id }) {
+                                            shown: pair.contains(row.active))
+                                } else if !row.pairs.contains(where: { $0.contains(tab.id) }) {
                                     SideRow(browser: browser, prefs: prefs, tab: tab, live: tab.id == row.active, closes: false)
                                 }
                             }
@@ -3466,6 +3466,8 @@ struct PairRow: View {
         get { columnPointed ?? hoverState[first.id] }
         nonmutating set { hoverState[first.id] = newValue }
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tabTitleSize) private var titleSize
     @Environment(\.tone) private var tone
 
     /// Arc's 28-point chips in a 36-point row; Compact keeps the same inset
@@ -3474,54 +3476,38 @@ struct PairRow: View {
     static var chipHeight: CGFloat { SideBar.row - 2 * inset }
 
     var body: some View {
-        let minimized = browser.pair(of: first.id)?.minimized
-        let visible = minimized == first.id ? second : first
-        let members = [first, second]
+        let group = browser.pair(of: first.id)
+        let members = (group?.members ?? [first.id, second.id]).compactMap { browser.tab(id: $0) }
+        let visibleTabs = members.filter { group?.resting.contains($0.id) != true }
+        let visible = visibleTabs.first ?? first
+        let minimized = group?.resting.first
         let on = shown ?? (browser.stagePair?.contains(first.id) == true
-            || (browser.pair(of: first.id)?.minimized != nil && browser.pair(of: first.id)?.contains(browser.activeID) == true))
+            || (minimized != nil && group?.contains(browser.activeID) == true))
         let pointed = hovering && !lifted
-        GeometryReader { geo in
-            let half = max(0, (geo.size.width - 2 * Self.inset - SideBar.gap) / 2)
-            let end = pointed ? RowPlate.column.side + SideBar.gap : 0
-            HStack(spacing: SideBar.gap) {
-                // The first half stays put when the group button comes in;
-                // only the second gives it room, as in the Arc reference.
-                if minimized != nil {
-                    PairChip(browser: browser, prefs: prefs, tab: visible, on: on)
-                        .frame(width: max(0, geo.size.width - 2 * Self.inset - end))
-                } else {
-                    PairChip(browser: browser, prefs: prefs, tab: first, on: on)
-                        .frame(width: half)
-                    PairChip(browser: browser, prefs: prefs, tab: second, on: on)
-                        .frame(width: max(0, half - end))
-                }
+        GeometryReader { _ in
+            HStack(spacing: 8) {
+                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, expanded: on)
+                Text(splitTitle(visibleTabs))
+                    .font(.system(size: titleSize))
+                    .foregroundStyle(on || pointed ? Palette.ink : Palette.strong(on: tone).opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if pointed {
                     TabEnd(browser: browser, tab: visible, live: on, hovering: true, editing: false,
                            tint: Palette.ink, speaker: false, close: { browser.shut(members) },
                            unkeep: members.allSatisfy(\.kept) ? { browser.discard(members, rekept: true) } : nil,
                            reach: SideBar.row, plate: .column, slotSide: 15)
                         .frame(width: RowPlate.column.side, height: Self.chipHeight)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(first.kept && !first.putDown ? "Put Down Split View" : "Close Split View")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAction {
-                            browser.glance.drop()
-                            if members.allSatisfy({ $0.kept && $0.putDown }) {
-                                browser.discard(members, rekept: true)
-                            } else {
-                                browser.shut(members)
-                            }
-                        }
                 }
             }
-            .padding(Self.inset)
-            .overlay {
-                if !on && minimized == nil {
-                    Rectangle().fill(Palette.ink.opacity(0.18))
-                        .frame(width: 1, height: 16)
-                        .position(x: geo.size.width / 2, y: geo.size.height / 2)
-                        .allowsHitTesting(false)
-                }
+            .animation(reduceMotion ? nil : Motion.settle, value: on)
+            .padding(.horizontal, Self.inset + 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                browser.glance.drop()
+                browser.select(visibleTabs.first(where: { $0.id == browser.activeID }) ?? visible)
             }
         }
         .frame(height: SideBar.row)
@@ -3543,11 +3529,55 @@ struct PairRow: View {
         .onChange(of: lifted) { _, held in if held { hovering = false; browser.glance.drop() } }
         // Between and round the chips too: the menu of the half pressed in,
         // the tab's own with the split's lines (TabMenu).
-        .steadyMenu(actions: true, halves: { [browser, first, second, visible, minimized] left in
-            let tab = minimized == nil ? (left ? first : second) : visible
-            return TabMenu(browser: browser, tab: tab, close: { browser.shut(tab) })
-        })
+        .steadyMenu(actions: true) {
+            TabMenu(browser: browser, tab: visible, close: { browser.shut(members) })
+        }
         .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .scale(scale: 0.96))))
+    }
+    private func splitTitle(_ tabs: [Tab]) -> String {
+        let titles: [String] = tabs.map { tab in
+            if let short = ShortNames.shared.name(for: tab, inSplit: true) { return short }
+            let label = tab.rowLabel
+            if tab.name == nil, let host = tab.address?.host() {
+                return MarkdownLink.title(label, host: host)
+            }
+            return label
+        }
+        return titles.joined(separator: " · ")
+    }
+}
+
+/// The front mark stays readable while the other cards fan out behind it.
+private struct SplitRowMarks: View {
+    let tabs: [Tab]
+    let glyph: Glyph
+    let expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let cards = Array(tabs.prefix(3))
+        let spread: CGFloat = expanded ? 9 : 4.5
+        ZStack(alignment: .leading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
+                Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil,
+                     letter: tab.monogram, size: 15, dim: tab.asleep)
+                    .frame(width: 21, height: 21)
+                    .background { // design: fixed size favicon tile, no card padding
+                        RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: fixed size favicon tile
+                            .fill(Palette.ground) // design: fixed size favicon tile
+                            .overlay {
+                                RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: favicon tile edge
+                                    .strokeBorder(Palette.ink.opacity(0.13), lineWidth: 0.75)
+                            }
+                    }
+                    .rotationEffect(.degrees(-5 + Double(index) * (expanded ? 11 : 7)))
+                    .offset(x: 2 + CGFloat(index) * spread, y: CGFloat(index) * 0.5)
+                    .zIndex(Double(cards.count - index))
+            }
+        }
+        .frame(width: cards.isEmpty ? 0 : 25 + CGFloat(max(0, cards.count - 1)) * spread, height: 26, alignment: .leading)
+        .animation(reduceMotion ? nil : Motion.settle, value: expanded)
+        .accessibilityHidden(true)
     }
 }
 

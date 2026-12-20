@@ -285,7 +285,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // A pin's copy goes with its pair, however the pair went
             // (`dropCarried`): separated, its other half closed, or the copy
             // replaced by another tab.
-            let left: [Tab.ID] = oldValue.flatMap { [$0.first, $0.second] }.filter { (id: Tab.ID) in
+            let left: [Tab.ID] = oldValue.flatMap { $0.members }.filter { (id: Tab.ID) in
                 pair(of: id) == nil && tabs.contains { $0.id == id && $0.carriedFrom != nil }
             }
             if !left.isEmpty { DispatchQueue.main.async { [weak self] in self?.dropCarried(left) } }
@@ -2790,6 +2790,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let second: Int
         let share: CGFloat
         let minimized: Int?
+        var more: [Int] = []
+        var parked: [Int] = []
     }
 
     struct Ghost: Identifiable, Equatable {
@@ -3808,7 +3810,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let kept = pairs.compactMap { pair -> Session.Pair? in
             guard let a = written[pair.first], let b = written[pair.second] else { return nil }
             return Session.Pair(first: a, second: b, share: Double(pair.share),
-                                minimized: pair.minimized.flatMap { written[$0] })
+                                minimized: pair.minimized.flatMap { written[$0] },
+                                more: (pair.more ?? []).compactMap { written[$0] },
+                                parked: (pair.parked ?? []).compactMap { written[$0] })
         }
         // Left with none in front, or on one never written (a private tab,
         // a blank one): none in front when it comes back, not its first pin
@@ -4358,7 +4362,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // Yab's own work out of sight (Get to Know): its tabs are never the
         // one in front, whoever asks, a key, a list, the omnibox, a script.
         guard !Agents.shared.sealed(tab) else { return }
-        if pair(of: tab.id)?.minimized == tab.id {
+        if pair(of: tab.id)?.resting.contains(tab.id) == true {
             restorePane(tab.id)
             return
         }
@@ -4658,6 +4662,17 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 }
             }
             writeSession(now: true)
+            return
+        }
+
+        // Closing one pane in a larger group leaves the other panes in place.
+        if let group = pair(of: tab.id), group.members.count > 2 {
+            removePane(tab.id, from: group)
+            if let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+                remember(tab, at: index)
+                tab.close()
+                tabs.removeAll { $0.id == tab.id }
+            }
             return
         }
 
@@ -5001,12 +5016,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let going = Set(group.map(\.id))
         let positions = Dictionary(uniqueKeysWithValues: tabs.enumerated().map { ($0.element.id, $0.offset) })
         var closedPairs: [Tab.ID: ClosedPair] = [:]
-        for pair in pairs where going.contains(pair.first) && going.contains(pair.second) {
+        for pair in pairs where pair.members.allSatisfy({ going.contains($0) }) {
             guard let first = positions[pair.first], let second = positions[pair.second] else { continue }
             let saved = ClosedPair(first: first, second: second, share: pair.share,
-                                   minimized: pair.minimized.flatMap { positions[$0] })
-            closedPairs[pair.first] = saved
-            closedPairs[pair.second] = saved
+                                   minimized: pair.minimized.flatMap { positions[$0] },
+                                   more: (pair.more ?? []).compactMap { positions[$0] },
+                                   parked: (pair.parked ?? []).compactMap { positions[$0] })
+            for id in pair.members { closedPairs[id] = saved }
         }
         var nowhere = false
         // Somewhere to land first, so no tab on its way out is woken just to
@@ -5341,12 +5357,14 @@ final class Browser: NSObject, ObservableObject, Relaying {
             guard let first = restored[saved.first], let second = restored[saved.second],
                   pair(of: first) == nil, pair(of: second) == nil else { continue }
             restoredPairs.append(Pair(first: first, second: second, share: saved.share,
-                                      minimized: saved.minimized.flatMap { restored[$0] }))
+                                      minimized: saved.minimized.flatMap { restored[$0] },
+                                      more: saved.more.compactMap { restored[$0] },
+                                      parked: saved.parked.compactMap { restored[$0] }))
         }
         if !restoredPairs.isEmpty { pairs.append(contentsOf: restoredPairs) }
         guard let last = back.last else { return }
         leaving()
-        activeID = restoredPairs.first(where: { $0.minimized == last.id }).map { $0.other(than: last.id) } ?? last.id
+        activeID = restoredPairs.first(where: { $0.resting.contains(last.id) }).map { $0.other(than: last.id) } ?? last.id
         gathered = Set(back.map(\.id))
         editing = false
         typed = ""

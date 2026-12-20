@@ -105,7 +105,71 @@ struct AddressBar: View {
     private var doorLeads: Bool { hiddenColumn && browser.flank == .left }
     private var doorTrails: Bool { hiddenColumn && browser.flank == .right }
 
+    @ViewBuilder
     var body: some View {
+        if half && browser.compactSplitBand(tab.id) {
+            compactBand
+        } else {
+            fullBand
+        }
+    }
+
+    private var compactBand: some View {
+        HStack(spacing: 6) {
+            SplitBandHandle(tab: tab, browser: browser)
+                .frame(width: 20, height: 24)
+                .overlay { SplitGrip().allowsHitTesting(false) }
+            Text(tab.label)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+            let width = browser.splitBandWidth(tab.id)
+            if width >= 300, !tab.isBlank {
+                SiteControlsDoor(browser: browser, tab: tab, side: Door.Size.band.side, glyph: Door.Size.band.glyph)
+                    .bandControl()
+            }
+            if width >= 190 {
+                Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
+                    .bandControl()
+                if let leave { Door(icon: "xmark", help: "Leave Split View", act: leave).bandControl() }
+                if !browser.splitAddAtTop, browser.stagePair?.visible.last == tab.id {
+                    SplitAddDoor(browser: browser, tab: tab, inBand: true).bandControl()
+                }
+            } else {
+                Menu {
+                    Button("Back") { browser.back(tab) }
+                    Button("Forward") { browser.forward(tab) }
+                    Button("Reload") { browser.reload(tab) }
+                    Button("Copy URL") { browser.focus(tab); browser.copyAddress(door: true) }
+                    Divider()
+                    Button("Minimize") { browser.minimizePane(tab.id) }
+                    Button("Leave Split View") { browser.leaveSplit(tab.id) }
+                } label: {
+                    Symbol("ellipsis", size: 15, weight: .semibold).frame(width: 24, height: 24)
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("Pane controls")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .background {
+            UnevenRoundedRectangle(
+                topLeadingRadius: corner, bottomLeadingRadius: CGFloat.zero,
+                bottomTrailingRadius: CGFloat.zero, topTrailingRadius: corner,
+                style: .continuous
+            )
+            .fill(tone?.color ?? Palette.ground)
+        }
+        .contentShape(Rectangle())
+        .modifier(SplitBandCarry(tab: tab, browser: browser))
+    }
+
+    private var fullBand: some View {
         // The doors at each end and the site in the middle, laid out by
         // BandLayout in one pass from their sizes: measured into state, as
         // they were, every change of the band's width, a divider under the
@@ -121,7 +185,9 @@ struct AddressBar: View {
                 if helmed || doorLeads {
                     HStack(spacing: Door.Size.band.gap) {
                         if half {
-                            SplitGrip()
+                            SplitBandHandle(tab: tab, browser: browser)
+                                .frame(width: 20, height: 24)
+                                .overlay { SplitGrip().allowsHitTesting(false) }
                         }
                         if doorLeads {
                             ColumnDoor(browser: browser, prefs: browser.prefs)
@@ -204,11 +270,6 @@ struct AddressBar: View {
                         .opacity(quiet ? 0 : 1)
                         .allowsHitTesting(!quiet)
                 }
-                // Add a page, note, or chat from the end of the band.
-                if leave == nil, !half, !browser.inMail, !tab.isBlank, browser.canHost(tab) {
-                    SplitAddDoor(browser: browser, tab: tab, inBand: true)
-                        .bandControl()
-                }
                 if let leave {
                     Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
                         .bandControl()
@@ -221,6 +282,13 @@ struct AddressBar: View {
                             browser.splitHint.leave(tab.id, on)
                             if on { SplitDeck.shared.ready(tab.id, in: browser) }
                         }
+                }
+                // Add a page, note, or chat from the end of the band.
+                if !browser.inMail, !tab.isBlank, !browser.splitAddAtTop,
+                   (leave == nil && !half && browser.canHost(tab)) ||
+                   (half && browser.stagePair?.visible.last == tab.id) {
+                    SplitAddDoor(browser: browser, tab: tab, inBand: true)
+                        .bandControl()
                 }
                 if doorTrails {
                     ColumnDoor(browser: browser, prefs: browser.prefs)
@@ -250,8 +318,8 @@ struct AddressBar: View {
         .modifier(SplitBandCarry(tab: half ? tab : nil, browser: browser))
         .background {
             UnevenRoundedRectangle(
-                topLeadingRadius: corner, bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0, topTrailingRadius: corner,
+                topLeadingRadius: corner, bottomLeadingRadius: CGFloat.zero,
+                bottomTrailingRadius: CGFloat.zero, topTrailingRadius: corner,
                 style: .continuous
             )
             // The card's top corners are this fill's own soft edge, and only
