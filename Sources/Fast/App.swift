@@ -1348,7 +1348,9 @@ struct ContentView: View {
         // Room made beside the lone page in front (SplitPreview) is watched
         // in here, not by the window: its band takes the half it will have.
         Sided(preview: browser.splitPreview, laid: placed, alone: front && browser.stagePair == nil) { side, warm in
-        let split = side != .whole
+        // A restored pane belongs to the split even before its preview
+        // placement has caught up. Keep its band in the same layout pass.
+        let split = side != .whole || (browser.splitShown && browser.stagePair?.visible.contains(tab.id) == true)
         let showBar = split || browser.barShown
         VStack(spacing: 0) {
             // The address, when asked for: the card's own top edge, the page
