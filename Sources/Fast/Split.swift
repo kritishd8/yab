@@ -252,7 +252,12 @@ extension Browser {
         return ids
     }
 
-    func minimizePane(_ id: Tab.ID) {
+    private func preparePaneFlight() {
+        let window = BrowserWindows.shared.window(for: self) ?? Links.window
+        splitBook.paneFlight.prepare(window: window, band: ContentView.bandHeight(sidebar: prefs.sidebar, stripAway: stripAway))
+    }
+
+    func minimizePane(_ id: Tab.ID, fromDrag: Bool = false) {
         guard splitShown, pendingPane == nil, flyingPane == nil,
               let pair = stagePair, pair.visible.contains(id), pair.visible.count > 1,
               let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
@@ -265,6 +270,7 @@ extension Browser {
         } else {
             origin = SplitLayout(share: pair.share).frame(for: pair.visible.first == id ? .left : .right, in: splitBook.place)
         }
+        preparePaneFlight()
         splitBook.paneFlight.park(id, from: origin) { [weak self, weak other] animated in
             guard let self, self.pendingPane == id else { return }
             self.flyingPane = animated ? id : nil
@@ -279,7 +285,11 @@ extension Browser {
                 }
                 self.rememberSplit()
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? SplitPaneFlight.duration * 0.28 : 0), execute: finish)
+            if animated {
+                DispatchQueue.main.asyncAfter(deadline: .now() + SplitPaneFlight.duration * 0.28, execute: finish)
+            } else {
+                finish()
+            }
             self.endPaneFlight(id, animated: animated)
         }
         // The shelf reports the actual card frame, including its position
@@ -288,7 +298,7 @@ extension Browser {
         splitBook.paneFlight.shelfOrder(minimizedPanes)
         let fallback = SplitPaneFlight.placeholder(pane, size: origin.size)
         splitShots[id] = fallback
-        if !pane.hasNativePage, pane.builtPage != nil {
+        if !fromDrag, !pane.hasNativePage, pane.builtPage != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self, self.pendingPane == id, self.splitShots[id] === fallback else { return }
                 self.splitBook.paneFlight.pictured(id, image: fallback)
@@ -311,7 +321,7 @@ extension Browser {
         }
     }
 
-    func restorePane(_ id: Tab.ID) {
+    func restorePane(_ id: Tab.ID, at slot: Int? = nil, from dragged: CGRect? = nil) {
         guard pendingPane == nil, flyingPane == nil,
               let index = pairs.firstIndex(where: { $0.resting.contains(id) }),
               let pane = tab(id: id) else { return }
@@ -320,6 +330,16 @@ extension Browser {
         var room = splitBook.place
         var restored = pair
         restored.unpark(id)
+        if let slot {
+            var members = restored.members.filter { $0 != id }
+            let visible = restored.visible.filter { $0 != id }
+            let destination = min(max(0, slot), visible.count)
+            let at = destination < visible.count
+                ? (members.firstIndex(of: visible[destination]) ?? members.count)
+                : (visible.last.flatMap { members.firstIndex(of: $0) }.map { $0 + 1 } ?? members.count)
+            members.insert(id, at: at)
+            restored.arrange(members)
+        }
         let lastWidth = max(0, (room.width - CGFloat(max(0, restored.visible.count - 1)) * Pair.gap) / CGFloat(max(1, restored.visible.count)))
         if restored.members.count < 3 && restored.resting.isEmpty && lastWidth >= 310 {
             room.origin.y -= MinimizedSplitShelf.height
@@ -333,10 +353,38 @@ extension Browser {
         } else {
             destination = SplitLayout(share: pair.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
         }
-        let animated = splitBook.paneFlight.restore(id, to: destination, image: splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size))
+        preparePaneFlight()
+        let animated = splitBook.paneFlight.restore(
+            id, to: destination, from: dragged, order: pair.resting,
+            image: splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
+        )
         flyingPane = animated ? id : nil
         withAnimation(Motion.reshape) {
-            pairs[index].unpark(id)
+            // A pinned half can also have been put down through the pin
+            // controls. A restored visible pane must participate in the
+            // stage, or shownPair returns nil and its band disappears.
+            for member in restored.visible {
+                if let tab = tab(id: member), tab.pairRest { tab.pairRest = false }
+            }
+            if slot != nil {
+                // Keep the row and the split in the same order while neither
+                // observer is allowed to normalize the other halfway through.
+                let positions = tabs.indices.filter { pair.contains(tabs[$0].id) }
+                let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+                var row = tabs
+                for (position, member) in zip(positions, restored.members) {
+                    if let tab = byID[member] { row[position] = tab }
+                }
+                splitBook.keeping = true
+                splitBook.staging = true
+                pairs[index] = restored
+                lay(row)
+                splitBook.keeping = false
+                splitBook.staging = false
+                restage()
+            } else {
+                pairs[index].unpark(id)
+            }
             if stagePair?.contains(id) == true { focus(pane) } else { select(pane) }
             restage()
         }
@@ -1172,6 +1220,10 @@ extension Browser {
 
     func dropSplit(_ tab: Tab, _ drop: SplitDeck.Drop) {
         switch drop {
+        case .park:
+            minimizePane(tab.id, fromDrag: true)
+        case .insert(let slot):
+            restorePane(tab.id, at: slot, from: SplitDeck.shared.landingOrigin)
         case .open:
             // Over the middle of the page: that tab, in front, as a click on
             // its row would, as Arc does.
@@ -1790,6 +1842,7 @@ struct MinimizedSplitShelf: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .overlay { SplitShelfHandle(tab: tab, browser: browser) }
             .opacity(browser.pendingPane == tab.id || browser.flyingPane == tab.id ? 0 : 1)
             .onHover { hovering = $0 }
             .keyTip("Restore \(tab.label)")

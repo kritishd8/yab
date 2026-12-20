@@ -46,6 +46,10 @@ final class SplitDeck {
         case instead(Tab.ID)
         /// The two halves change places: the tab is one of them.
         case swap
+        /// Park a visible split pane in the top shelf.
+        case park
+        /// Restore a parked pane at this visible slot.
+        case insert(Int)
         /// Over the middle of a lone page: the tab opens in its place.
         case open
         /// Over the chat's column: the tab is given to the chat.
@@ -163,7 +167,7 @@ final class SplitDeck {
     var pairing: Bool {
         guard active, let aim else { return false }
         switch targets[aim].drop {
-        case .beside, .instead, .swap: return true
+        case .beside, .instead, .swap, .park, .insert: return true
         case .open, .chat: return false
         }
     }
@@ -284,7 +288,8 @@ final class SplitDeck {
         keys = nil
         browser?.chatTabOver = false
         if let drop, let aim {
-            landing = Landing(tab: tab, drop: drop, card: targets[aim].card)
+            let origin = sky.map { card.convert(card.bounds, to: $0.layer) }
+            landing = Landing(tab: tab, drop: drop, card: targets[aim].card, origin: origin)
             // Never left waiting on a drop the browser didn't take.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Self.slow) { [weak self] in
                 if self?.landing != nil { self?.land() }
@@ -331,6 +336,32 @@ final class SplitDeck {
     // MARK: - where it can go
 
     private static func targets(for tab: Tab, in browser: Browser) -> [Target] {
+        if let pair = browser.pair(of: tab.id), pair.resting.contains(tab.id) {
+            let room = browser.splitBook.place
+            let count = pair.visible.count + 1
+            guard room.width > 0, room.height > 0, count >= 2 else { return [] }
+            let zone = room.width / CGFloat(count)
+            return (0..<count).map { slot in
+                let over = CGRect(x: room.minX + CGFloat(slot) * zone, y: room.minY, width: zone, height: room.height)
+                let card: CGRect
+                if count == 2 {
+                    card = SplitLayout(share: pair.share).frame(for: slot == 0 ? .left : .right, in: room)
+                } else {
+                    let width = max(0, (room.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
+                    card = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+                }
+                return Target(over: over, card: card, drop: .insert(slot))
+            }
+        }
+        var shelf: [Target] = []
+        if browser.splitAddAtTop, let pair = browser.stagePair, pair.visible.contains(tab.id),
+           pair.visible.count > 1, let card = browser.splitBook.paneFlight.parkingTarget {
+            shelf = [Target(over: browser.splitBook.paneFlight.parkingZone, card: card, drop: .park)]
+        }
+        return shelf + pageTargets(for: tab, in: browser)
+    }
+
+    private static func pageTargets(for tab: Tab, in browser: Browser) -> [Target] {
         if let pair = browser.stagePair, pair.members.count > 2 {
             let panes = pair.visible.compactMap { id -> (Tab.ID, CGRect)? in
                 guard let frame = browser.splitBook.frames[id], frame.width > 0 else { return nil }
@@ -443,6 +474,8 @@ final class SplitDeck {
         // crosses a side on its way to the other.
         if new.keeps == nil { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         switch new.drop {
+        case .park, .insert:
+            showZone(new.card, opaque: false)
         case .beside(let side):
             // The page on screen goes to the half it keeps, laid out there:
             // at once from the other side's room, otherwise once the hand
@@ -835,9 +868,11 @@ final class SplitDeck {
         let tab: Tab?
         let drop: Drop
         let card: CGRect
+        let origin: CGRect?
     }
 
     private var landing: Landing?
+    var landingOrigin: CGRect? { landing?.origin }
 
     /// The browser has made the pair: the card grows into its half, a half
     /// it took the place of flies back into its row, and once the page
@@ -852,6 +887,10 @@ final class SplitDeck {
         let made: Bool = {
             guard let id = landing.tab?.id else { return false }
             if case .swap = landing.drop { return true }
+            if case .park = landing.drop {
+                return browser.pendingPane == id || browser.pair(of: id)?.resting.contains(id) == true
+            }
+            if case .insert = landing.drop { return browser.stagePair?.visible.contains(id) == true }
             if case .open = landing.drop { return browser.activeID == id }
             if case .chat = landing.drop { return true }
             // Beside: a pin or a kept tab is paired as a copy of itself.
@@ -871,6 +910,12 @@ final class SplitDeck {
         roomed = nil
         slid = nil
         switch landing.drop {
+        case .park, .insert:
+            // The pane flight takes over from the drag card.
+            showZone(nil)
+            sky.clear()
+            fadeOut(after: 0)
+            return
         case .open, .chat:
             // Opened, or given to the chat: the card fades where it is.
             showZone(nil)
@@ -1408,6 +1453,26 @@ final class SplitPaneFlight {
     private var strips: [CALayer] = []
     private var preview: CALayer?
     private var flyingID: Tab.ID?
+    private weak var window: NSWindow?
+    private var fallbackRail: CGRect = .zero
+
+    /// Geometry can arrive after the user presses Minimize or Restore.
+    /// Keep a reserved lane even before the shelf's geometry callback runs.
+    func prepare(window: NSWindow?, band: CGFloat) {
+        if let previous = self.window, previous !== window {
+            rail = .zero
+            shelf = .zero
+            cards = [:]
+        }
+        self.window = window
+        if let content = window?.contentView {
+            fallbackRail = CGRect(x: Metrics.rim, y: band + 6,
+                                  width: max(0, content.bounds.width - 2 * Metrics.rim - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
+                                  height: 26)
+        } else {
+            fallbackRail = .zero
+        }
+    }
 
     /// Native pages show the space through their surfaces. Give the flying
     /// image the same translucent edge and veil so even an empty note has
@@ -1534,6 +1599,13 @@ final class SplitPaneFlight {
         flyToShelf()
     }
 
+    var parkingTarget: CGRect? {
+        guard rail.width >= MinimizedSplitShelf.previewWidth else { return nil }
+        return CGRect(x: rail.maxX - MinimizedSplitShelf.previewWidth, y: rail.minY,
+                      width: MinimizedSplitShelf.previewWidth, height: rail.height)
+    }
+    var parkingZone: CGRect { rail.insetBy(dx: 0, dy: -6) }
+
     func shelfOrder(_ ids: [Tab.ID]) {
         order = ids
         cards = cards.filter { ids.contains($0.key) }
@@ -1553,8 +1625,10 @@ final class SplitPaneFlight {
 
     /// A newly parked pane is appended at the trailing edge. Its button
     /// need not have mounted yet: the viewport already excludes Add.
-    private func target(_ id: Tab.ID, trailing: Bool = false) -> CGRect? {
-        let lane = trailing && rail.width > 0 ? rail : (shelf.width > 0 ? shelf : rail)
+    private func target(_ id: Tab.ID, trailing: Bool = false, ids: [Tab.ID]? = nil) -> CGRect? {
+        let reserved = rail.width > 0 ? rail : fallbackRail
+        let lane = trailing ? reserved : (shelf.width > 0 ? shelf : reserved)
+        let order = ids ?? self.order
         guard lane.width >= MinimizedSplitShelf.previewWidth, lane.height > 0,
               let slot = order.firstIndex(of: id) else { return nil }
         if !trailing, let card = cards[id], lane.insetBy(dx: -1, dy: -1).contains(card) { return card }
@@ -1562,7 +1636,10 @@ final class SplitPaneFlight {
         let step = width + MinimizedSplitShelf.spacing
         let x = lane.maxX - width - CGFloat(order.count - 1 - slot) * step
         let frame = CGRect(x: x, y: lane.minY, width: width, height: lane.height)
-        return lane.insetBy(dx: -1, dy: -1).contains(frame) ? frame : nil
+        // A scrolled-out card still needs a flight. Land at the nearest
+        // visible edge rather than abandoning the animation.
+        return CGRect(x: min(max(lane.minX, frame.minX), lane.maxX - width),
+                      y: lane.minY, width: width, height: lane.height)
     }
 
     func finishWithoutFlight(_ id: Tab.ID) {
@@ -1584,11 +1661,12 @@ final class SplitPaneFlight {
         DispatchQueue.main.async { completion?(animated) }
     }
 
-    func restore(_ id: Tab.ID, to frame: CGRect, image: NSImage?) -> Bool {
+    func restore(_ id: Tab.ID, to frame: CGRect, from dragged: CGRect? = nil,
+                 order: [Tab.ID], image: NSImage?) -> Bool {
         parked = nil
         picture = nil
         started = nil
-        guard let from = target(id), let image else { stop(); return false }
+        guard let from = dragged ?? target(id, ids: order), let image else { stop(); return false }
         return fly(id, image: image, from: from, to: frame, minimizing: false)
     }
 
@@ -1608,7 +1686,7 @@ final class SplitPaneFlight {
         stop()
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
               from.width > 0, from.height > 0, to.width > 0, to.height > 0,
-              let window = Links.window, let content = window.contentView,
+              let window, let content = window.contentView,
               let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
         // A transparent child window is above WebKit and Chromium's native
         // surfaces as well as SwiftUI. It never takes mouse or keyboard focus.
