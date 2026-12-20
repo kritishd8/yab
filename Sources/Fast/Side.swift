@@ -3474,7 +3474,11 @@ struct PairRow: View {
     static var chipHeight: CGFloat { SideBar.row - 2 * inset }
 
     var body: some View {
-        let on = shown ?? (browser.stagePair?.contains(first.id) == true)
+        let minimized = browser.pair(of: first.id)?.minimized
+        let visible = minimized == first.id ? second : first
+        let members = [first, second]
+        let on = shown ?? (browser.stagePair?.contains(first.id) == true
+            || (browser.pair(of: first.id)?.minimized != nil && browser.pair(of: first.id)?.contains(browser.activeID) == true))
         let pointed = hovering && !lifted
         GeometryReader { geo in
             let half = max(0, (geo.size.width - 2 * Self.inset - SideBar.gap) / 2)
@@ -3482,14 +3486,19 @@ struct PairRow: View {
             HStack(spacing: SideBar.gap) {
                 // The first half stays put when the group button comes in;
                 // only the second gives it room, as in the Arc reference.
-                PairChip(browser: browser, prefs: prefs, tab: first, on: on)
-                    .frame(width: half)
-                PairChip(browser: browser, prefs: prefs, tab: second, on: on)
-                    .frame(width: max(0, half - end))
+                if minimized != nil {
+                    PairChip(browser: browser, prefs: prefs, tab: visible, on: on)
+                        .frame(width: max(0, geo.size.width - 2 * Self.inset - end))
+                } else {
+                    PairChip(browser: browser, prefs: prefs, tab: first, on: on)
+                        .frame(width: half)
+                    PairChip(browser: browser, prefs: prefs, tab: second, on: on)
+                        .frame(width: max(0, half - end))
+                }
                 if pointed {
-                    TabEnd(browser: browser, tab: first, live: on, hovering: true, editing: false,
-                           tint: Palette.ink, speaker: false, close: { browser.shut([first, second]) },
-                           unkeep: first.kept && second.kept ? { browser.discard([first, second], rekept: true) } : nil,
+                    TabEnd(browser: browser, tab: visible, live: on, hovering: true, editing: false,
+                           tint: Palette.ink, speaker: false, close: { browser.shut(members) },
+                           unkeep: members.allSatisfy(\.kept) ? { browser.discard(members, rekept: true) } : nil,
                            reach: SideBar.row, plate: .column, slotSide: 15)
                         .frame(width: RowPlate.column.side, height: Self.chipHeight)
                         .accessibilityElement(children: .ignore)
@@ -3497,17 +3506,17 @@ struct PairRow: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction {
                             browser.glance.drop()
-                            if first.kept && second.kept && first.putDown && second.putDown {
-                                browser.discard([first, second], rekept: true)
+                            if members.allSatisfy({ $0.kept && $0.putDown }) {
+                                browser.discard(members, rekept: true)
                             } else {
-                                browser.shut([first, second])
+                                browser.shut(members)
                             }
                         }
                 }
             }
             .padding(Self.inset)
             .overlay {
-                if !on {
+                if !on && minimized == nil {
                     Rectangle().fill(Palette.ink.opacity(0.18))
                         .frame(width: 1, height: 16)
                         .position(x: geo.size.width / 2, y: geo.size.height / 2)
@@ -3534,8 +3543,9 @@ struct PairRow: View {
         .onChange(of: lifted) { _, held in if held { hovering = false; browser.glance.drop() } }
         // Between and round the chips too: the menu of the half pressed in,
         // the tab's own with the split's lines (TabMenu).
-        .steadyMenu(actions: true, halves: { [browser, first, second] left in
-            TabMenu(browser: browser, tab: left ? first : second, close: { browser.shut(left ? first : second) })
+        .steadyMenu(actions: true, halves: { [browser, first, second, visible, minimized] left in
+            let tab = minimized == nil ? (left ? first : second) : visible
+            return TabMenu(browser: browser, tab: tab, close: { browser.shut(tab) })
         })
         .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .scale(scale: 0.96))))
     }

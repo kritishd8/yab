@@ -68,6 +68,9 @@ struct RoutineSplitPage: View {
                     .allowsHitTesting(false)
                 HStack {
                     Spacer()
+                    Button { browser.minimizePane(tab.id) } label: { Symbol("minus", size: 14) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Minimize split pane")
                     Button { close() } label: { Symbol("xmark", size: 14) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Close routine")

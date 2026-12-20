@@ -41,10 +41,11 @@ struct NoteEditor: View {
                     note.editor?.export("copy")
                 }
                 tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
-                if let tab = carriedTab, let browser, browser.canHost(tab), !browser.splitShown {
+                if let tab = carriedTab, let browser, browser.canHost(tab), !browser.splitShown, browser.minimizedPane == nil {
                     SplitAddDoor(browser: browser, tab: tab, inBand: true)
                 }
                 if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
+                    tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
                     tool("xmark", label: "Close split", action: close)
                 }
             }
