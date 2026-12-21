@@ -1531,7 +1531,8 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     /// The engine Search with… names, its space's (EngineChoice).
     @ObservationIgnored var onSearchName: ((Tab) -> String)?
     @ObservationIgnored var onSelectionCommand: ((Tab, String?) -> Void)?
-    @ObservationIgnored var onSendNote: ((Tab, String, Bool) -> Void)?
+    @ObservationIgnored var onSendNote: ((Tab, String, Bool, UUID) -> Void)?
+    @ObservationIgnored var onNoteChoices: ((Tab) -> [NoteDestination])?
     @ObservationIgnored var onSelectionMenu: ((Tab) -> [SelectionCommand])?
     @ObservationIgnored var onSelectionTouch: ((Tab) -> Void)?
     @ObservationIgnored var onSelectionPause: ((Tab) -> Void)?
@@ -2417,9 +2418,13 @@ final class Tab: ObservableObject, Identifiable, Relaying {
             guard let self else { return }
             self.onSelectionCommand?(self, command)
         }
-        web.onSendNote = { [weak self] text, link in
+        web.onNoteChoices = { [weak self] in
+            guard let self else { return [] }
+            return self.onNoteChoices?(self) ?? []
+        }
+        web.onSendNote = { [weak self] text, link, destination in
             guard let self else { return }
-            self.onSendNote?(self, text, link)
+            self.onSendNote?(self, text, link, destination)
         }
         web.onMeasure = { [weak self] in
             guard let self, self.isDev, !(self.toolsOpen?(self) ?? false) else { return nil }

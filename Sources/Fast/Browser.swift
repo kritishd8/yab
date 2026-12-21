@@ -7035,8 +7035,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
             guard let self else { return }
             self.selectionCommands.open(on: tab, command: command)
         }
-        tab.onSendNote = { [weak self] tab, text, link in
-            self?.sendToNote(text, from: tab, link: link)
+        tab.onNoteChoices = { [weak self] tab in self?.noteDestinations(for: tab) ?? [] }
+        tab.onSendNote = { [weak self] tab, text, link, destination in
+            self?.sendToNote(text, from: tab, link: link, to: destination)
         }
         tab.onSelectionMenu = { [weak self] _ in
             guard let self else { return [] }

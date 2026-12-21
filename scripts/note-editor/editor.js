@@ -398,6 +398,11 @@ const Shortcuts = Extension.create({
   },
 })
 window.yabNote = {
+  replace(content) {
+    if (!editor) return
+    const value = content.doc ? JSON.parse(content.doc) : content.html || content.text || ''
+    editor.commands.setContent(value, { emitUpdate: true, ...(content.text ? { contentType: 'markdown' } : {}) })
+  },
   peekModifier(value) { peekModifier = value === 'option' ? 'option' : 'shift' },
   preview(url, card) { for (const listener of [...(previews.get(url) || [])]) listener(card) },
   init(initial, dark, peek) {

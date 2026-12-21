@@ -942,11 +942,11 @@ final class NativeControl {
             else if beside != nil { throw NativeFailure("verification_failed", "The note was created but could not be split") }
         case "notes.replace":
             let tab = try tab(target, browser: browser)
-            guard tab.note != nil, browser.tabs.contains(where: { $0 === tab }),
+            guard let note = tab.note, browser.tabs.contains(where: { $0 === tab }),
                   let markdown = string(arguments["markdown"]) else {
                 throw NativeFailure("invalid_arguments", "Choose a note in the current space")
             }
-            browser.installNote(TabNote(text: markdown), on: tab)
+            note.replaceMarkdown(markdown)
             browser.rememberSession()
         case "split.open":
             let page = try tab(target, browser: browser)
