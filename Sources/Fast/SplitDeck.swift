@@ -1528,7 +1528,10 @@ final class SplitPaneFlight {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
                                  xRadius: Backdrop.corner, yRadius: Backdrop.corner)
         let ink = dark ? NSColor.white : NSColor.black
-        Palette.NS.ground.withAlphaComponent(veil).setFill()
+        // Resolve the ground explicitly. The window's AppKit appearance can
+        // be light while the note inherits a dark scheme from the space.
+        (dark ? NSColor(calibratedWhite: 0.11, alpha: veil)
+              : NSColor(calibratedWhite: 1, alpha: veil)).setFill()
         shape.fill()
         ink.withAlphaComponent(0.22).setStroke()
         shape.lineWidth = 1
@@ -1634,8 +1637,8 @@ final class SplitPaneFlight {
         if let note = tab.note {
             let image = NSImage(size: size)
             image.lockFocusFlipped(true)
-            let dark = tab.note?.editor?.dark ?? true
-            nativeSurface(size: size, dark: dark, veil: 0.22)
+            let dark = note.editor?.dark ?? true
+            nativeSurface(size: size, dark: dark, veil: ChatColumnGround.veil)
             (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.15).setFill()
             for y in stride(from: 14.0, to: size.height, by: 28) {
                 for x in stride(from: 14.0, to: size.width, by: 28) {

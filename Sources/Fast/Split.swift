@@ -274,8 +274,15 @@ extension Browser {
             origin = SplitLayout(share: pair.share).frame(for: pair.visible.first == id ? .left : .right, in: splitBook.place)
         }
         preparePaneFlight()
-        let image = pane.splitPreview ?? (pane.builtPage as? ChromiumPage)?.lastPicture ?? pane.cover
-            ?? SplitPaneFlight.placeholder(pane, size: origin.size)
+        let image: NSImage
+        if pane.note != nil {
+            // Notes have a translucent SwiftUI surface around their web
+            // editor. A web snapshot alone loses that ground.
+            image = SplitPaneFlight.placeholder(pane, size: origin.size)
+        } else {
+            image = pane.splitPreview ?? (pane.builtPage as? ChromiumPage)?.lastPicture ?? pane.cover
+                ?? SplitPaneFlight.placeholder(pane, size: origin.size)
+        }
         splitShots[id] = image
         // Resolve the destination from the model, before the shelf mounts.
         // A slow or failed page snapshot must never cancel the flight.
