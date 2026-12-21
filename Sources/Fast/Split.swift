@@ -199,6 +199,7 @@ final class SplitBook {
     /// say which half it fell in.
     var frames: [Tab.ID: CGRect] = [:]
     var clicks: Any?
+    var clipTurn = 0
     /// A change of shape under way; the stages keep the pair they had
     /// until it is over.
     var frozen = false
@@ -1645,14 +1646,53 @@ extension Browser {
     /// the one not in front brings it to the front, and goes on to the page.
     private func watchHalves() {
         if stagePair != nil, splitBook.clicks == nil {
-            splitBook.clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-                MainActor.assumeIsolated { self?.clicked(event) }
+            splitBook.clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .keyUp]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    if event.type == .leftMouseUp || event.type == .keyUp { self?.readSplitClip(event) }
+                    else { self?.clicked(event) }
+                }
                 return event
             }
         } else if stagePair == nil, let clicks = splitBook.clicks {
             NSEvent.removeMonitor(clicks)
             splitBook.clicks = nil
             splitBook.frames = [:]
+        }
+    }
+
+    /// Read after the renderer has handled the mouse or keyboard selection.
+    private func readSplitClip(_ event: NSEvent) {
+        guard splitShown, let pair = stagePair, let window = event.window,
+              window === BrowserWindows.shared.window(for: self) ?? Links.window else { return }
+        let source: Tab?
+        if event.type == .keyUp {
+            source = active
+        } else if let content = window.contentView {
+            var view = content.hitTest(content.convert(event.locationInWindow, from: nil))
+            var id: Tab.ID?
+            while let here = view {
+                if let stage = here as? StageView { id = stage.shows; break }
+                view = here.superview
+            }
+            source = id.flatMap { tab(id: $0) }
+        } else { source = nil }
+        guard let source, pair.visible.contains(source.id), !source.hasNativePage else { return }
+        let notes = pair.visible.compactMap { tab(id: $0)?.note }
+        guard !notes.isEmpty else { return }
+        splitBook.clipTurn += 1
+        let turn = splitBook.clipTurn
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak source] in
+            guard let self, let source, self.splitBook.clipTurn == turn,
+                  self.stagePair?.contains(source.id) == true else { return }
+            self.selectionCommands.peek(on: source) { [weak self, weak source] snap in
+                guard let self, let source, self.splitBook.clipTurn == turn,
+                      let current = self.stagePair, current.visible.contains(source.id) else { return }
+                let target = current.visible.compactMap { self.tab(id: $0)?.note }.first
+                let clip = snap.map { NoteClip(text: $0.text, url: $0.url, title: $0.title) }
+                for note in current.visible.compactMap({ self.tab(id: $0)?.note }) {
+                    note.incomingClip = note === target ? clip : nil
+                }
+            }
         }
     }
 
