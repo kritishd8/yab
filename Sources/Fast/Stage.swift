@@ -17,6 +17,7 @@ struct Page: View {
     /// The address bar stands on the card's top edge: only the bottom
     /// corners are the page's to round.
     var flatTop = false
+    var concealed = false
     var holding = false
     /// An animated resize: the held page given the size it shows on the way, see
     /// `StageView.following`.
@@ -99,7 +100,7 @@ struct Page: View {
             // Cut by its own layer alone, never by a SwiftUI clip: that one
             // lands on the stage's host as a second mask on the same curve.
             WebStage(
-                page: page, corner: corner, flatTop: flatTop, covered: covered,
+                page: page, corner: corner, flatTop: flatTop, covered: covered, concealed: concealed,
                 owner: tab.id, tab: tab, away: tab.floating,
                 holding: holding, following: following, tracking: tracking,
                 protectsViewportGrowth: protectsViewportGrowth,
@@ -216,6 +217,7 @@ struct WebStage: NSViewRepresentable {
     var flatTop = false
     /// SwiftUI's own cover owns the card's edge: see `StageView.covered`.
     var covered = false
+    var concealed = false
     /// Whose page it is. A new owner is a new tab picked, and only that
     /// turns; the same tab going from blank to loaded does not.
     var owner: Tab.ID?
@@ -260,6 +262,9 @@ struct WebStage: NSViewRepresentable {
     }
 
     func updateNSView(_ view: StageView, context: Context) {
+        // Native web views can paint independently of the SwiftUI opacity.
+        // Keep the stage mounted so its page is ready when the flight lands.
+        if view.isHidden != concealed { view.isHidden = concealed }
         view.round(corner, flatTop: flatTop, covered: covered)
         view.shade = shade
         view.tone = tone

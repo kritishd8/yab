@@ -219,7 +219,7 @@ extension Browser {
         if !rested.isEmpty, pair.contains(activeID) {
             // Already in front, alone: the other half comes back beside it.
             restage()
-            if let active { wakePartner(of: active) }
+            if let active { wakeVisiblePanes(of: active) }
             rememberSplit()
             if activeID != first.id { select(first) }
             return

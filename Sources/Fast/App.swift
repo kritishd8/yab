@@ -1052,6 +1052,12 @@ struct ContentView: View {
                                                     .id(id)
                                             }
                                         }
+                                        if browser.parkingRoom {
+                                            Color.clear
+                                                .frame(width: MinimizedSplitShelf.previewWidth, height: 26)
+                                                .id("split-parking-slot")
+                                                .accessibilityHidden(true)
+                                        }
                                     }
                                 }
                                 .defaultScrollAnchor(.trailing)
@@ -1063,6 +1069,9 @@ struct ContentView: View {
                                 .onChange(of: browser.minimizedPanes, initial: true) { _, ids in
                                     browser.splitBook.paneFlight.shelfOrder(ids)
                                     if let last = ids.last { scroll.scrollTo(last, anchor: .trailing) }
+                                }
+                                .onChange(of: browser.parkingRoom) { _, open in
+                                    if open { withAnimation(Motion.reshape) { scroll.scrollTo("split-parking-slot", anchor: .trailing) } }
                                 }
                                 .onDisappear { browser.splitBook.paneFlight.clearShelf() }
                             }
@@ -1441,6 +1450,11 @@ struct ContentView: View {
         }
         .background { pagePaper(tab).transaction { if browser.splitRooming { $0.animation = nil } } }
         }
+        // The flight owns these pixels until it lands. Keep the pane laid out
+        // at its destination, but never show a second live copy beneath it.
+        .opacity(browser.flyingPane == tab.id ? 0 : 1)
+        .animation(nil, value: browser.flyingPane == tab.id)
+        .allowsHitTesting(browser.flyingPane != tab.id)
         // Where each half is, for a click to say which one it fell in.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book = browser.splitBook, id = tab.id] in
             book.frames[id] = $0

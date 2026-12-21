@@ -257,13 +257,16 @@ extension Browser {
         splitBook.paneFlight.prepare(window: window, band: ContentView.bandHeight(sidebar: prefs.sidebar, stripAway: stripAway))
     }
 
-    func minimizePane(_ id: Tab.ID, fromDrag: Bool = false) {
+    func minimizePane(_ id: Tab.ID) {
         guard splitShown, pendingPane == nil, flyingPane == nil,
               let pair = stagePair, pair.visible.contains(id), pair.visible.count > 1,
               let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
         settleNow()
         let origin: CGRect
-        if pair.visible.count > 2, let slot = pair.visible.firstIndex(of: id) {
+        if let measured = splitBook.frames[id], measured.width > 0, measured.height > 0,
+           splitBook.place.intersects(measured) {
+            origin = measured
+        } else if pair.visible.count > 2, let slot = pair.visible.firstIndex(of: id) {
             let room = splitBook.place
             let width = max(0, (room.width - CGFloat(pair.visible.count - 1) * Pair.gap) / CGFloat(pair.visible.count))
             origin = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
@@ -271,57 +274,38 @@ extension Browser {
             origin = SplitLayout(share: pair.share).frame(for: pair.visible.first == id ? .left : .right, in: splitBook.place)
         }
         preparePaneFlight()
-        splitBook.paneFlight.park(id, from: origin) { [weak self, weak other] animated in
+        let image = pane.splitPreview ?? (pane.builtPage as? ChromiumPage)?.lastPicture ?? pane.cover
+            ?? SplitPaneFlight.placeholder(pane, size: origin.size)
+        splitShots[id] = image
+        // Resolve the destination from the model, before the shelf mounts.
+        // A slow or failed page snapshot must never cancel the flight.
+        let picture = SplitPaneFlight.picture(image, of: pane, in: self, size: origin.size)
+        let animated = splitBook.paneFlight.minimize(id, from: origin, order: pair.resting + [id], image: picture) { [weak self] in
+            self?.endPaneFlight(id)
+        }
+        withAnimation(Motion.reshape) {
+            pendingPane = id
+            flyingPane = animated ? id : nil
+        }
+        let finish = { [weak self, weak other] in
             guard let self, self.pendingPane == id else { return }
-            self.flyingPane = animated ? id : nil
-            let finish = { [weak self, weak other] in
-                guard let self, self.pendingPane == id else { return }
-                withAnimation(Motion.reshape) {
-                    if self.activeID == id, let other { self.focus(other) }
-                    if let index = self.pairs.firstIndex(where: { $0.contains(id) }) {
-                        self.pairs[index].park(id)
-                    }
-                    self.pendingPane = nil
+            withAnimation(Motion.reshape) {
+                if self.activeID == id, let other { self.focus(other) }
+                if let index = self.pairs.firstIndex(where: { $0.contains(id) }) {
+                    self.pairs[index].park(id)
                 }
-                self.rememberSplit()
+                self.pendingPane = nil
             }
-            if animated {
-                DispatchQueue.main.asyncAfter(deadline: .now() + SplitPaneFlight.duration * 0.28, execute: finish)
-            } else {
-                finish()
-            }
-            self.endPaneFlight(id, animated: animated)
+            self.rememberSplit()
         }
-        // The shelf reports the actual card frame, including its position
-        // beside other previews and the Add button. The flight waits for it.
-        withAnimation(Motion.reshape) { pendingPane = id }
-        splitBook.paneFlight.shelfOrder(minimizedPanes)
-        let fallback = SplitPaneFlight.placeholder(pane, size: origin.size)
-        splitShots[id] = fallback
-        if !fromDrag, !pane.hasNativePage, pane.builtPage != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self, self.pendingPane == id, self.splitShots[id] === fallback else { return }
-                self.splitBook.paneFlight.pictured(id, image: fallback)
-            }
+        if animated {
+            DispatchQueue.main.asyncAfter(deadline: .now() + SplitPaneFlight.duration * 0.28, execute: finish)
         } else {
-            splitBook.paneFlight.pictured(id, image: fallback)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.pendingPane == id else { return }
-            self.splitBook.paneFlight.finishWithoutFlight(id)
-        }
-        // Picture the pane before its stage is released, including note editors.
-        let pictured: @MainActor (NSImage?, Error?) -> Void = { [weak self] image, _ in
-            guard let self, self.pendingPane == id || self.pair(of: id)?.resting.contains(id) == true, let image else { return }
-            self.splitShots[id] = image
-            self.splitBook.paneFlight.pictured(id, image: image)
-        }
-        if !pane.hasNativePage, let page = tab(id: id)?.builtPage {
-            page.snapshot(PageShot(width: 900, afterUpdates: false, brief: true), done: pictured)
+            finish()
         }
     }
 
-    func restorePane(_ id: Tab.ID, at slot: Int? = nil, from dragged: CGRect? = nil) {
+    func restorePane(_ id: Tab.ID, at slot: Int? = nil) {
         guard pendingPane == nil, flyingPane == nil,
               let index = pairs.firstIndex(where: { $0.resting.contains(id) }),
               let pane = tab(id: id) else { return }
@@ -354,10 +338,11 @@ extension Browser {
             destination = SplitLayout(share: pair.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
         }
         preparePaneFlight()
+        let image = splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
         let animated = splitBook.paneFlight.restore(
-            id, to: destination, from: dragged, order: pair.resting,
-            image: splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
-        )
+            id, to: destination, order: pair.resting,
+            image: SplitPaneFlight.picture(image, of: pane, in: self, size: destination.size)
+        ) { [weak self] in self?.endPaneFlight(id) }
         flyingPane = animated ? id : nil
         withAnimation(Motion.reshape) {
             // A pinned half can also have been put down through the pin
@@ -385,19 +370,20 @@ extension Browser {
             } else {
                 pairs[index].unpark(id)
             }
+            // Focusing an already staged pane does not go through select's
+            // normal wake path. A pane restored from the session may still
+            // have only its saved address, with no page built yet.
+            if !pane.wake() { pane.revive() }
             if stagePair?.contains(id) == true { focus(pane) } else { select(pane) }
             restage()
         }
         splitShots[id] = nil
         rememberSplit()
-        endPaneFlight(id, animated: animated)
     }
 
-    private func endPaneFlight(_ id: Tab.ID, animated: Bool) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (animated ? SplitPaneFlight.duration - 0.04 : 0)) { [weak self] in
-            guard let self, self.flyingPane == id else { return }
-            withAnimation(.easeOut(duration: 0.04)) { self.flyingPane = nil }
-        }
+    private func endPaneFlight(_ id: Tab.ID) {
+        guard flyingPane == id else { return }
+        flyingPane = nil
     }
 
     // MARK: - asking
@@ -1220,10 +1206,12 @@ extension Browser {
 
     func dropSplit(_ tab: Tab, _ drop: SplitDeck.Drop) {
         switch drop {
+        case .detach:
+            detachPane(tab.id)
         case .park:
-            minimizePane(tab.id, fromDrag: true)
+            minimizePane(tab.id)
         case .insert(let slot):
-            restorePane(tab.id, at: slot, from: SplitDeck.shared.landingOrigin)
+            restorePane(tab.id, at: slot)
         case .open:
             // Over the middle of the page: that tab, in front, as a click on
             // its row would, as Arc does.
@@ -1250,6 +1238,19 @@ extension Browser {
         }
         // The card lands as the half now made, or steps aside.
         SplitDeck.shared.land()
+    }
+
+    /// A pane dropped in the sidebar becomes an ordinary tab. If it was the
+    /// only visible pane, bring the most recently parked one back first.
+    private func detachPane(_ id: Tab.ID) {
+        guard let group = pair(of: id) else { return }
+        if group.visible == [id], let recent = group.resting.last,
+           let index = pairs.firstIndex(of: group), let pane = tab(id: recent) {
+            pairs[index].unpark(recent)
+            if !pane.wake() { pane.revive() }
+            activeID = recent
+        }
+        if let current = pair(of: id) { removePane(id, from: current) }
     }
 
     /// The two halves change places, each keeping its width: the divider
@@ -1444,12 +1445,15 @@ extension Browser {
         tab.touch()
     }
 
-    /// The other half of the tab brought to the front, awake too: both are
-    /// on screen.
-    func wakePartner(of tab: Tab) {
-        guard let other = partner(of: tab), !other.pairRest else { return }
-        if !other.wake() { other.revive() }
-        other.touch()
+    /// Every visible pane brought to the front needs its page. Parked panes
+    /// stay asleep until restored.
+    func wakeVisiblePanes(of tab: Tab) {
+        guard let group = pair(of: tab.id) else { return }
+        for id in group.visible where id != tab.id {
+            guard let other = self.tab(id: id), !other.pairRest else { continue }
+            if !other.wake() { other.revive() }
+            other.touch()
+        }
     }
 
     // MARK: - the divider

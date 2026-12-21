@@ -139,6 +139,11 @@ final class ColumnGrip {
 
 @MainActor
 final class ColumnHand: NSObject {
+    private let cursorOwner = UUID()
+    private func updateDragCursor() {
+        if dragging != nil || pinDragging != nil { TabDragCursor.begin(cursorOwner) }
+        else { TabDragCursor.end(cursorOwner) }
+    }
     unowned let page: ColumnPage
     private weak var browser: Browser?
     private var folders: Folders { browser?.folderBook ?? .shared }
@@ -185,7 +190,12 @@ final class ColumnHand: NSObject {
 
     // MARK: SideBar's drag state
 
-    private(set) var dragging: Tab.ID? { didSet { letGo(oldValue != nil) } }
+    private(set) var dragging: Tab.ID? {
+        didSet {
+            updateDragCursor()
+            letGo(oldValue != nil)
+        }
+    }
     private var from = 0
     private var travel: CGFloat = 0
     private var target = 0
@@ -193,7 +203,12 @@ final class ColumnHand: NSObject {
     private var landedFor = 0
     private var fromSlot = 0
     private var sinking: Tab.ID?
-    private(set) var pinDragging: Tab.ID? { didSet { letGo(oldValue != nil) } }
+    private(set) var pinDragging: Tab.ID? {
+        didSet {
+            updateDragCursor()
+            letGo(oldValue != nil)
+        }
+    }
     private var pinFrom = 0
     private var pinTravel: CGSize = .zero
     private var pinGoal = 0

@@ -1232,7 +1232,7 @@ extension Browser {
         if !pairs.isEmpty { keepPairs() }
         restage()
         if let active, active.asleep { active.wake() }
-        if let active { wakePartner(of: active) }
+        if let active { wakeVisiblePanes(of: active) }
         editing = active?.isBlank == true
         if active == nil, !spaceVisiting { askNew() }
     }

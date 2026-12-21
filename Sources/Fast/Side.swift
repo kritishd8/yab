@@ -543,6 +543,7 @@ struct SideBar: View {
         // value: live)` on the row).
         .animation(browser.tabsLineChanged ? Motion.keptShift : browser.tabsGrew || browser.dustLanding ? Motion.room : Motion.leave, value: browser.tabs.count)
         .animation(browser.dustFolded.isEmpty ? Motion.keptShift : Dust.fold, value: lineShown)
+        .modifier(TabDragCursorWhile(dragging: holding))
         .onChange(of: holding) { _, still in
             guard !still else { return }
             DispatchQueue.main.async {

@@ -116,20 +116,20 @@ struct AddressBar: View {
 
     private var compactBand: some View {
         HStack(spacing: 6) {
-            SplitBandHandle(tab: tab, browser: browser)
-                .frame(width: 20, height: 24)
-                .overlay { SplitGrip().allowsHitTesting(false) }
-            Text(tab.label)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
             let width = browser.splitBandWidth(tab.id)
+            if width >= 130 {
+                SplitBandHandle(tab: tab, browser: browser)
+                    .frame(width: 20, height: 24)
+                    .overlay { SplitGrip().allowsHitTesting(false) }
+            }
+            SplitTitle(browser: browser, tab: tab)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
             if width >= 300, !tab.isBlank {
                 SiteControlsDoor(browser: browser, tab: tab, side: Door.Size.band.side, glyph: Door.Size.band.glyph)
                     .bandControl()
             }
-            if width >= 190 {
+            if width >= 300 {
                 Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
                     .bandControl()
                 if let leave { Door(icon: "xmark", help: "Leave Split View", act: leave).bandControl() }
@@ -296,7 +296,9 @@ struct AddressBar: View {
                         .bandControl()
                 }
             }
-            if !tab.isBlank {
+            if half {
+                SplitTitle(browser: browser, tab: tab).bandControl()
+            } else if !tab.isBlank {
                 Site(browser: browser, tab: tab, copies: browser.copies, handles: !half)
                     .bandControl()
             }
@@ -374,6 +376,39 @@ struct AddressBar: View {
     static func height(sidebar: Bool, carded: Bool) -> CGFloat {
         guard sidebar else { return 36 }
         return carded ? Metrics.strip - 2 * Backdrop.inset : Metrics.row
+    }
+}
+
+/// The title is also the address door for this pane, even when another pane
+/// is active. Focus it before raising the shared command field.
+private struct SplitTitle: View {
+    let browser: Browser
+    @ObservedObject var tab: Tab
+    @Environment(\.tone) private var tone
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            if browser.fieldShowing, browser.fieldGuest == nil, browser.activeID == tab.id {
+                browser.dismiss()
+            } else {
+                browser.focus(tab)
+                browser.edit()
+            }
+        } label: {
+            Text(tab.label)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 4)
+                .frame(height: Door.Size.band.side, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: Radius.control).fill(hovering ? Palette.hover(on: tone) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Edit address for \(tab.label)")
     }
 }
 
