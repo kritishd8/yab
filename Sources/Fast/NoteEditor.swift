@@ -42,6 +42,7 @@ struct NoteEditor: View {
                         Button("Insert table") { note.editor?.run("table") }
                         Button("Copy note") { note.editor?.export("copy") }
                         Button("Save Markdown") { note.editor?.export("save") }
+                        Button("Version History") { note.prepareHistory(); note.historyPresented = true }
                         Divider()
                         if browser.splitBandWidth(tab.id) < 190 {
                             Button("Minimize") { browser.minimizePane(tab.id) }
@@ -66,6 +67,14 @@ struct NoteEditor: View {
                         note.editor?.export("copy")
                     }
                     tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
+                    tool("clock.arrow.circlepath", label: "Version History") {
+                        note.prepareHistory()
+                        note.historyPresented = true
+                    }
+                    .popover(isPresented: $note.historyPresented, arrowEdge: .top) {
+                        NoteHistory(note: note) { note.historyPresented = false }
+                            .modifier(ActionMenuGlass())
+                    }
                     if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
                         tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
                         tool("xmark", label: "Close split", action: close)
@@ -84,6 +93,10 @@ struct NoteEditor: View {
                 if bandHeight != nil {
                     Rectangle().fill(Palette.ink.opacity(0.06)).frame(height: 1).allowsHitTesting(false)
                 }
+            }
+            .popover(isPresented: Binding(get: { note.historyPresented && compactHistory }, set: { if !$0 { note.historyPresented = false } }), arrowEdge: .top) {
+                NoteHistory(note: note) { note.historyPresented = false }
+                    .modifier(ActionMenuGlass())
             }
             NoteWebArea(note: note, clip: note.incomingClip, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
                         holding: holding, following: following, tracking: tracking,
@@ -105,6 +118,53 @@ struct NoteEditor: View {
 
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         NoteTool(icon: icon, label: label, action: action)
+    }
+
+    private var compactHistory: Bool {
+        guard let tab = carriedTab, let browser else { return false }
+        return browser.side(of: tab.id) != .whole && browser.splitBandWidth(tab.id) < 310
+    }
+}
+
+private struct NoteHistory: View {
+    let note: TabNote
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Version History").font(.headline)
+            if note.versions.isEmpty {
+                Text("No versions yet").foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(note.versions) { version in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(version.date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.system(size: 12, weight: .medium))
+                                    Spacer()
+                                    Button("Restore") {
+                                        note.restore(version)
+                                        dismiss()
+                                    }
+                                }
+                                Text(version.excerpt)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(3)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control))
+                        }
+                    }
+                }
+                .frame(maxHeight: 320)
+            }
+        }
+        .padding(12)
+        .frame(width: 290)
     }
 }
 
@@ -418,6 +478,11 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func append(_ clip: NoteClip, scroll: Bool = false) {
         guard ready else { return }
         call("window.yabNote.append(blocks, scroll)", ["blocks": clip.blocks, "scroll": scroll])
+    }
+
+    func replace(with content: [String: String]) {
+        guard ready else { return }
+        call("window.yabNote.replace(content)", ["content": content])
     }
 
     func choose(_ index: Int) {

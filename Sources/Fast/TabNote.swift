@@ -38,6 +38,18 @@ struct NoteSlashState: Equatable {
     var selected: Int
 }
 
+struct NoteVersion: Codable, Identifiable {
+    var id = UUID()
+    var date = Date()
+    var content: String
+    @MainActor var excerpt: String { TabNote(text: content).text.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+struct NoteDestination: Equatable {
+    let id: UUID
+    let title: String
+}
+
 /// A note has its own tab identity. Its address is local and never loaded by a web engine.
 enum NotePage {
     static func url(_ id: UUID) -> URL {
@@ -54,6 +66,13 @@ enum NotePage {
 final class TabNote {
     private static let richPrefix = "yab-rtf-v1:"
     private static let documentPrefix = "yab-doc-v1:"
+    private static let historyPrefix = "yab-note-v2:"
+    private struct Stored: Codable {
+        var content: String
+        var versions: [NoteVersion]
+    }
+    private(set) var versions: [NoteVersion] = []
+    @ObservationIgnored private var versionTask: Task<Void, Never>?
     @ObservationIgnored var richData: Data?
     @ObservationIgnored var document: String?
     @ObservationIgnored var html: String?
@@ -61,6 +80,7 @@ final class TabNote {
     var activeFormats: Set<String> = []
     var slashMenu: NoteSlashState?
     var incomingClip: NoteClip?
+    var historyPresented = false
     var text: String {
         didSet { if text != oldValue { edited?() } }
     }
@@ -68,6 +88,13 @@ final class TabNote {
     @ObservationIgnored var edited: (() -> Void)?
 
     init(text: String = "") {
+        var text = text
+        if text.hasPrefix(Self.historyPrefix),
+           let data = Data(base64Encoded: String(text.dropFirst(Self.historyPrefix.count))),
+           let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+            text = stored.content
+            versions = stored.versions
+        }
         if text.hasPrefix(Self.documentPrefix),
            let data = Data(base64Encoded: String(text.dropFirst(Self.documentPrefix.count))),
            let json = String(data: data, encoding: .utf8),
@@ -85,6 +112,13 @@ final class TabNote {
     }
 
     var saved: String {
+        let content = savedContent
+        guard !versions.isEmpty,
+              let data = try? JSONEncoder().encode(Stored(content: content, versions: versions)) else { return content }
+        return Self.historyPrefix + data.base64EncodedString()
+    }
+
+    private var savedContent: String {
         if let document { return Self.documentPrefix + Data(document.utf8).base64EncodedString() }
         return richData.map { Self.richPrefix + $0.base64EncodedString() } ?? text
     }
@@ -93,7 +127,9 @@ final class TabNote {
         if let text = node["text"] as? String { return text }
         let children = (node["content"] as? [[String: Any]] ?? []).map(plainText)
         let type = node["type"] as? String
-        return children.joined(separator: type == "doc" || type == "table" || type == "bulletList" || type == "orderedList" || type == "taskList" ? "\n" : "")
+        let blocks = ["doc", "blockquote", "table", "tableRow", "tableCell", "tableHeader",
+                      "bulletList", "orderedList", "taskList", "listItem", "taskItem"]
+        return children.joined(separator: blocks.contains(type ?? "") ? "\n" : "")
     }
 
     var initialContent: [String: String] {
@@ -106,16 +142,80 @@ final class TabNote {
     }
 
     func changed(document: String, plain: String, html: String) {
+        if versions.isEmpty || plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { checkpoint() }
         self.document = document
         self.html = html
         richData = nil
         if text != plain { text = plain } else { edited?() }
+        scheduleVersion()
+    }
+
+    var name: String? {
+        let first = text.components(separatedBy: .newlines).first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return first.isEmpty ? nil : first
     }
 
     var title: String {
-        let first = text.split(whereSeparator: \.isNewline).first?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return first.isEmpty ? "New Note" : String(first.prefix(60))
+        name.map { String($0.prefix(60)) } ?? "New Note"
+    }
+
+    private func checkpoint() {
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasBlocks = document.flatMap { $0.data(using: .utf8) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            .map(Self.hasContent) ?? false
+        guard hasText || hasBlocks else { return }
+        let content = savedContent
+        guard versions.first?.content != content else { return }
+        versions.insert(NoteVersion(content: content), at: 0)
+        if versions.count > 30 { versions.removeLast(versions.count - 30) }
+    }
+
+    private static func hasContent(_ node: [String: Any]) -> Bool {
+        if let type = node["type"] as? String,
+           ["linkPreview", "horizontalRule", "image", "table"].contains(type) { return true }
+        return (node["content"] as? [[String: Any]] ?? []).contains(where: hasContent)
+    }
+
+    private func scheduleVersion() {
+        versionTask?.cancel()
+        versionTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self else { return }
+            self.checkpoint()
+            self.edited?()
+        }
+    }
+
+    func prepareHistory() {
+        versionTask?.cancel()
+        checkpoint()
+        edited?()
+    }
+
+    func restore(_ version: NoteVersion) {
+        versionTask?.cancel()
+        checkpoint()
+        let restored = TabNote(text: version.content)
+        document = restored.document
+        richData = restored.richData
+        html = restored.html
+        text = restored.text
+        checkpoint()
+        editor?.replace(with: initialContent)
+        edited?()
+    }
+
+    func replaceMarkdown(_ markdown: String) {
+        checkpoint()
+        document = nil
+        richData = nil
+        html = nil
+        text = markdown
+        editor?.replace(with: initialContent)
+        scheduleVersion()
+        edited?()
     }
 
     func append(_ clip: NoteClip, scroll: Bool = false) {
@@ -138,6 +238,7 @@ final class TabNote {
                                            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
                 self.richData = data
                 text = result.string
+                scheduleVersion()
             }
             return
         }
@@ -163,6 +264,28 @@ final class TabNote {
 
 
 extension Browser {
+    func showNoteHistory() {
+        guard let note = active?.note else { return }
+        note.prepareHistory()
+        note.historyPresented = true
+    }
+
+    func noteDestinations(for source: Tab) -> [NoteDestination] {
+        guard windowPurpose == .normal || windowPurpose == .privateOnly else { return [] }
+        return tabs.compactMap { tab in
+            guard tab.shy == source.shy, let name = tab.note?.name else { return nil }
+            return NoteDestination(id: tab.id, title: name)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func sendToNote(_ text: String, from source: Tab, link: Bool, to id: UUID) {
+        guard noteDestinations(for: source).contains(where: { $0.id == id }),
+              let destination = tabs.first(where: { $0.id == id })?.note,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        destination.append(NoteClip(text: text, url: link ? text : source.address?.absoluteString,
+                                    title: link ? text : source.title))
+    }
+
     func sendPageToNote() {
         guard let source = active, !source.hasNativePage, !source.isBlank else { return }
         selectionCommands.peek(on: source) { [weak self, weak source] selection in
@@ -179,10 +302,10 @@ extension Browser {
     func sendToNote(_ text: String, from source: Tab, link: Bool) {
         guard windowPurpose == .normal || windowPurpose == .privateOnly,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let notes = tabs.filter { $0.note != nil && $0.shy == source.shy }
+        let notes = noteDestinations(for: source)
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 28), pullsDown: false)
         picker.addItem(withTitle: "New Note")
-        for note in notes { picker.addItem(withTitle: note.note?.title ?? "New Note") }
+        for note in notes { picker.addItem(withTitle: note.title) }
         let alert = NSAlert()
         alert.messageText = "Send to Note"
         alert.addButton(withTitle: "Send")
@@ -193,8 +316,11 @@ extension Browser {
         let send: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             let index = picker.indexOfSelectedItem - 1
-            let destination = index >= 0 && index < notes.count ? notes[index] : self.newNote(markdown: "")
-            destination?.note?.append(clip)
+            if index >= 0 && index < notes.count {
+                self.sendToNote(text, from: source, link: link, to: notes[index].id)
+            } else {
+                self.newNote(markdown: "")?.note?.append(clip)
+            }
         }
         if let window = BrowserWindows.shared.window(for: self) ?? Links.window {
             alert.beginSheetModal(for: window, completionHandler: send)
