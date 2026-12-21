@@ -359,21 +359,16 @@ final class SplitDeck {
             }
         }
         if let pair = browser.pair(of: tab.id), pair.resting.contains(tab.id) {
-            let room = browser.splitBook.place
-            let count = pair.visible.count + 1
-            guard room.width > 0, room.height > 0, count >= 2 else { return [] }
-            let zone = room.width / CGFloat(count)
-            return sidebar + (0..<count).map { slot in
-                let over = CGRect(x: room.minX + CGFloat(slot) * zone, y: room.minY, width: zone, height: room.height)
-                let card: CGRect
-                if count == 2 {
-                    card = SplitLayout(share: pair.share).frame(for: slot == 0 ? .left : .right, in: room)
-                } else {
-                    let width = max(0, (room.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
-                    card = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
-                }
-                return Target(over: over, card: card, drop: .insert(slot))
+            return sidebar + insertTargets(in: browser, pair: pair)
+        }
+        // A separate tab joins the current split rather than replacing a pane.
+        if let pair = browser.stagePair, let page = browser.active,
+           !pair.contains(tab.id), browser.canCarry(tab, beside: page) {
+            var shelf: [Target] = []
+            if browser.splitAddAtTop, let card = browser.splitBook.paneFlight.parkingTarget {
+                shelf = [Target(over: browser.splitBook.paneFlight.parkingZone, card: card, drop: .park)]
             }
+            return shelf + insertTargets(in: browser, pair: pair)
         }
         var shelf: [Target] = []
         if browser.splitAddAtTop, let pair = browser.stagePair, pair.visible.contains(tab.id),
@@ -381,6 +376,24 @@ final class SplitDeck {
             shelf = [Target(over: browser.splitBook.paneFlight.parkingZone, card: card, drop: .park)]
         }
         return sidebar + shelf + pageTargets(for: tab, in: browser)
+    }
+
+    private static func insertTargets(in browser: Browser, pair: Pair) -> [Target] {
+        let room = browser.splitBook.place
+        let count = pair.visible.count + 1
+        guard room.width > 0, room.height > 0, count >= 2 else { return [] }
+        let zone = room.width / CGFloat(count)
+        return (0..<count).map { slot in
+            let over = CGRect(x: room.minX + CGFloat(slot) * zone, y: room.minY, width: zone, height: room.height)
+            let card: CGRect
+            if count == 2 {
+                card = SplitLayout(share: pair.share).frame(for: slot == 0 ? .left : .right, in: room)
+            } else {
+                let width = max(0, (room.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
+                card = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+            }
+            return Target(over: over, card: card, drop: .insert(slot))
+        }
     }
 
     private static func pageTargets(for tab: Tab, in browser: Browser) -> [Target] {
@@ -910,10 +923,14 @@ final class SplitDeck {
         let made: Bool = {
             guard let id = landing.tab?.id else { return false }
             if case .swap = landing.drop { return true }
-            if case .park = landing.drop {
-                return browser.pendingPane == id || browser.pair(of: id)?.resting.contains(id) == true
+            // Kept tabs and pins join as copies of their pages.
+            let joined = browser.stagePair?.members.first { member in
+                member == id || browser.tab(id: member)?.carriedFrom == id
             }
-            if case .insert = landing.drop { return browser.stagePair?.visible.contains(id) == true }
+            if case .park = landing.drop {
+                return browser.pendingPane == id || joined.map { browser.stagePair?.resting.contains($0) == true } == true
+            }
+            if case .insert = landing.drop { return joined.map { browser.stagePair?.visible.contains($0) == true } == true }
             if case .detach = landing.drop { return browser.pair(of: id) == nil }
             if case .open = landing.drop { return browser.activeID == id }
             if case .chat = landing.drop { return true }

@@ -686,7 +686,7 @@ extension Browser {
 
     /// Add a tab to the current split, keeping the group contiguous in the row.
     /// Unlike replacing a pane, adding never evicts an existing one.
-    private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool) {
+    private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool, parked: Bool = false) {
         guard pinPair(of: page.id) == nil, let index = pairs.firstIndex(of: group) else { return }
         let tab = carried(given)
         settleNow()
@@ -701,6 +701,7 @@ extension Browser {
         guard let pane = order.firstIndex(of: page.id) else { return }
         order.insert(tab.id, at: pane + (leading ? 0 : 1))
         next.arrange(order)
+        if parked { next.park(tab.id) }
         guard let at = row.firstIndex(where: { $0.id == page.id }) else { return }
         row.insert(tab, at: at + (leading ? 0 : 1))
         var still = Transaction()
@@ -710,12 +711,12 @@ extension Browser {
             splitBook.staging = true
             pairs[index] = next
             lay(row)
-            activeID = tab.id
+            if !parked { activeID = tab.id }
             splitBook.keeping = false
             splitBook.staging = false
             restage()
         }
-        if !tab.wake() { tab.revive() }
+        if !parked, !tab.wake() { tab.revive() }
         tab.touch()
         rememberSplit()
     }
@@ -1209,9 +1210,23 @@ extension Browser {
         case .detach:
             detachPane(tab.id)
         case .park:
-            minimizePane(tab.id)
+            if let pair = stagePair, !pair.contains(tab.id), let page = active,
+               canCarry(tab, beside: page) {
+                appendPane(tab, to: pair, beside: page, leading: false, parked: true)
+            } else {
+                minimizePane(tab.id)
+            }
         case .insert(let slot):
-            restorePane(tab.id, at: slot)
+            if let pair = stagePair, !pair.contains(tab.id), canCarry(tab, beside: active ?? tab),
+               !pair.visible.isEmpty {
+                let index = min(max(0, slot), pair.visible.count)
+                let neighbor = pair.visible[min(index, pair.visible.count - 1)]
+                if let page = self.tab(id: neighbor) {
+                    appendPane(tab, to: pair, beside: page, leading: index < pair.visible.count)
+                }
+            } else {
+                restorePane(tab.id, at: slot)
+            }
         case .open:
             // Over the middle of the page: that tab, in front, as a click on
             // its row would, as Arc does.
