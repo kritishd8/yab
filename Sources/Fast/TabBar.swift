@@ -602,6 +602,7 @@ struct TabBar: View {
             clearChoice()
             clocks.stop()
         }
+        .modifier(TabDragCursorWhile(dragging: holding))
         .onChange(of: holding) { _, still in
             // Let go properly, the drag has already put everything away by
             // the time this hears of it; broken off, it is left to do here,

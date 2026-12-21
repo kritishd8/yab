@@ -2074,6 +2074,29 @@ final class Tab: ObservableObject, Identifiable, Relaying {
         willSet { relay.send(\.cover, newValue) }
     }
 
+    /// Last usable page image for split motion. Failed or late captures never
+    /// replace it. Kept in memory only, including for private tabs.
+    @ObservationIgnored private(set) var splitPreview: NSImage?
+    @ObservationIgnored private var splitPreviewTask: Task<Void, Never>?
+    @ObservationIgnored private var splitPreviewTurn = 0
+
+    private func refreshSplitPreview(for page: any PageHandle) {
+        splitPreviewTask?.cancel()
+        splitPreviewTurn += 1
+        let turn = splitPreviewTurn
+        splitPreviewTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard let self, !Task.isCancelled, self.builtPage === page,
+                  let view = page as? NSView, view.window != nil,
+                  !view.isHiddenOrHasHiddenAncestor, view.bounds.width > 0 else { return }
+            page.snapshot(PageShot(width: 900, afterUpdates: false, brief: true)) { [weak self] image, _ in
+                guard let self, self.splitPreviewTurn == turn, self.builtPage === page,
+                      let image, image.size.width > 0, image.size.height > 0 else { return }
+                self.splitPreview = image
+            }
+        }
+    }
+
     /// When the title last reached the row, and whether a later one is
     /// waiting its turn. See `retitle`.
     @ObservationIgnored private var titled = Date.distantPast
@@ -5304,6 +5327,12 @@ extension Tab: PageStateEvents {
             }
         case .loading(let value):
             engineLoading = value
+            if value {
+                splitPreviewTask?.cancel()
+                splitPreviewTurn += 1
+            } else {
+                refreshSplitPreview(for: page)
+            }
             if !value, let transfer = engineSwitchDocument, let destination = page.url,
                ["http", "https"].contains(destination.scheme?.lowercased() ?? "") {
                 engineSwitchDocument = nil

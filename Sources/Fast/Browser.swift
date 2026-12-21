@@ -270,6 +270,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
     var flyingPane: Tab.ID? {
         willSet { relay.send(\.flyingPane, newValue) }
     }
+    /// The dragged pane is over the top shelf's next slot.
+    var parkingRoom = false {
+        willSet { relay.send(\.parkingRoom, newValue) }
+    }
 
     /// The tabs shown side by side, each pair in the row's order.
     var pairs: [Pair] = [] {
@@ -3356,8 +3360,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
             warmSpare()
             askNew()
         }
-        // Only the one you were looking at actually loads, and its other
-        // half, if it had one. Hidden for agents, none yet (Headless.show).
+        // Load the front tab and all its visible split panes. Hidden for
+        // agents, none yet (Headless.show).
         if Headless.hidden { tidy(atLaunch: true); return }
         if windowID == nil { Startup.stage("front tab") { _ = active?.wake() } } else { active?.wake() }
         // A spare for the first tab opened, once the session is up: as soon
@@ -3368,7 +3372,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         if windowID == nil, Startup.flag("SPARE_SOON") {
             Startup.later("spare") { [weak self] in self?.keepSpare(in: 0.05) }
         }
-        if let active, let other = partner(of: active) { _ = other.wake() }
+        if let active { wakeVisiblePanes(of: active) }
         tidy(atLaunch: true)
     }
 
@@ -4498,7 +4502,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         // were elsewhere, which revive() checks for on its own.
         if tab.asleep { wakeInSpare(tab) }
         if !tab.wake() { tab.revive() }
-        wakePartner(of: tab)
+        wakeVisiblePanes(of: tab)
         rememberSession()
         editing = false
         typed = ""
@@ -4663,6 +4667,25 @@ final class Browser: NSObject, ObservableObject, Relaying {
             }
             writeSession(now: true)
             return
+        }
+
+        // Closing the only visible pane should bring the last parked pane
+        // back, using the same flight as a click on its card. Restore while
+        // the group still exists, then close the original pane once the
+        // flight lands. Otherwise removing the group can show a parked page
+        // without removing its card (or discard the flight source).
+        if activeID == tab.id, pendingPane == nil, flyingPane == nil,
+           let group = pair(of: tab.id), group.visible == [tab.id],
+           let recent = group.resting.last,
+           tabs.contains(where: { $0.id == recent }) {
+            restorePane(recent)
+            if activeID == recent {
+                DispatchQueue.main.asyncAfter(deadline: .now() + SplitPaneFlight.duration) { [weak self, weak tab] in
+                    guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
+                    self.close(tab)
+                }
+                return
+            }
         }
 
         // Closing one pane in a larger group leaves the other panes in place.

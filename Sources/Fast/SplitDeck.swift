@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import OSLog
 
 // A tab carried out of the column or the row over the pages, to be put
 // beside the page there, or in place of one half of a pair, or, one of the
@@ -50,6 +51,8 @@ final class SplitDeck {
         case park
         /// Restore a parked pane at this visible slot.
         case insert(Int)
+        /// Put this pane back in the sidebar as a separate tab.
+        case detach
         /// Over the middle of a lone page: the tab opens in its place.
         case open
         /// Over the chat's column: the tab is given to the chat.
@@ -100,12 +103,10 @@ final class SplitDeck {
     private(set) var tab: Tab?
     private weak var browser: Browser?
     private var sky: Sky?
-    private var holdsCursor = false
+    private let cursorOwner = UUID()
 
     private func releaseCursor() {
-        guard holdsCursor else { return }
-        holdsCursor = false
-        NSCursor.pop()
+        TabDragCursor.end(cursorOwner)
     }
     private var targets: [Target] = []
     private var aim: Int?
@@ -167,7 +168,7 @@ final class SplitDeck {
     var pairing: Bool {
         guard active, let aim else { return false }
         switch targets[aim].drop {
-        case .beside, .instead, .swap, .park, .insert: return true
+        case .beside, .instead, .swap, .park, .insert, .detach: return true
         case .open, .chat: return false
         }
     }
@@ -205,8 +206,7 @@ final class SplitDeck {
         sky = Sky.over(content)
         sky?.take()
         guard let sky else { return false }
-        NSCursor.closedHand.push()
-        holdsCursor = true
+        TabDragCursor.begin(cursorOwner)
         let point = at ?? sky.convert(window.mouseLocationOutsideOfEventStream, from: nil)
         // The row as it stood, and the hand on it where it is now: out past
         // its end, it is held by its end.
@@ -284,12 +284,12 @@ final class SplitDeck {
         releaseCursor()
         guard active else { return nil }
         let drop = cancelled ? nil : aim.map { targets[$0].drop }
+        shelfRoom(false)
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         browser?.chatTabOver = false
         if let drop, let aim {
-            let origin = sky.map { card.convert(card.bounds, to: $0.layer) }
-            landing = Landing(tab: tab, drop: drop, card: targets[aim].card, origin: origin)
+            landing = Landing(tab: tab, drop: drop, card: targets[aim].card)
             // Never left waiting on a drop the browser didn't take.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3 * Self.slow) { [weak self] in
                 if self?.landing != nil { self?.land() }
@@ -306,11 +306,19 @@ final class SplitDeck {
     /// How far past a part's edge the hand still counts as over it.
     private static let hold: CGFloat = 14
 
+    /// Reserve the trailing slot while the outline is on the shelf. The
+    /// shelf moves its cards, so the outline never covers another one.
+    private func shelfRoom(_ open: Bool) {
+        guard let browser, browser.parkingRoom != open else { return }
+        withAnimation(Motion.reshape) { browser.parkingRoom = open }
+    }
+
     /// Brought back over the list: the deck goes, the drag goes on there,
     /// the page takes its width back.
     func leave() {
         releaseCursor()
         guard active else { return }
+        shelfRoom(false)
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
         giveRoomBack()
@@ -327,6 +335,7 @@ final class SplitDeck {
     private func cancel() {
         releaseCursor()
         guard active, !cancelled else { return }
+        shelfRoom(false)
         cancelled = true
         aim = nil
         browser?.chatTabOver = false
@@ -336,12 +345,25 @@ final class SplitDeck {
     // MARK: - where it can go
 
     private static func targets(for tab: Tab, in browser: Browser) -> [Target] {
+        var sidebar: [Target] = []
+        if browser.pair(of: tab.id) != nil, !browser.prefs.sideShut,
+           let content = (BrowserWindows.shared.window(for: browser) ?? Links.window)?.contentView {
+            let room = browser.splitBook.place
+            let bounds = content.bounds
+            let left = browser.flank == .left
+            let x = left ? bounds.minX : room.maxX
+            let width = left ? room.minX - bounds.minX : bounds.maxX - room.maxX
+            if width > 0, room.height > 0 {
+                let area = CGRect(x: x, y: room.minY, width: width, height: room.height)
+                sidebar = [Target(over: area, card: area, drop: .detach)]
+            }
+        }
         if let pair = browser.pair(of: tab.id), pair.resting.contains(tab.id) {
             let room = browser.splitBook.place
             let count = pair.visible.count + 1
             guard room.width > 0, room.height > 0, count >= 2 else { return [] }
             let zone = room.width / CGFloat(count)
-            return (0..<count).map { slot in
+            return sidebar + (0..<count).map { slot in
                 let over = CGRect(x: room.minX + CGFloat(slot) * zone, y: room.minY, width: zone, height: room.height)
                 let card: CGRect
                 if count == 2 {
@@ -358,7 +380,7 @@ final class SplitDeck {
            pair.visible.count > 1, let card = browser.splitBook.paneFlight.parkingTarget {
             shelf = [Target(over: browser.splitBook.paneFlight.parkingZone, card: card, drop: .park)]
         }
-        return shelf + pageTargets(for: tab, in: browser)
+        return sidebar + shelf + pageTargets(for: tab, in: browser)
     }
 
     private static func pageTargets(for tab: Tab, in browser: Browser) -> [Target] {
@@ -450,6 +472,7 @@ final class SplitDeck {
         let started = Meter.start()
         defer { Meter.note(.aim, since: started) }
         guard let browser, let tab else { return }
+        shelfRoom(new?.drop == .park)
         // Room made beside the page closes with its own zone (closeRoom).
         let roomShut = roomed != nil
         // Whatever the last place asked of the pages, taken back first; the
@@ -474,6 +497,8 @@ final class SplitDeck {
         // crosses a side on its way to the other.
         if new.keeps == nil { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         switch new.drop {
+        case .detach:
+            showZone(nil)
         case .park, .insert:
             showZone(new.card, opaque: false)
         case .beside(let side):
@@ -868,11 +893,9 @@ final class SplitDeck {
         let tab: Tab?
         let drop: Drop
         let card: CGRect
-        let origin: CGRect?
     }
 
     private var landing: Landing?
-    var landingOrigin: CGRect? { landing?.origin }
 
     /// The browser has made the pair: the card grows into its half, a half
     /// it took the place of flies back into its row, and once the page
@@ -891,6 +914,7 @@ final class SplitDeck {
                 return browser.pendingPane == id || browser.pair(of: id)?.resting.contains(id) == true
             }
             if case .insert = landing.drop { return browser.stagePair?.visible.contains(id) == true }
+            if case .detach = landing.drop { return browser.pair(of: id) == nil }
             if case .open = landing.drop { return browser.activeID == id }
             if case .chat = landing.drop { return true }
             // Beside: a pin or a kept tab is paired as a copy of itself.
@@ -916,7 +940,7 @@ final class SplitDeck {
             sky.clear()
             fadeOut(after: 0)
             return
-        case .open, .chat:
+        case .open, .chat, .detach:
             // Opened, or given to the chat: the card fades where it is.
             showZone(nil)
             CATransaction.begin()
@@ -1442,17 +1466,21 @@ final class SplitDeck {
 @MainActor
 final class SplitPaneFlight {
     static let duration: TimeInterval = 0.42
-    private var parked: (id: Tab.ID, frame: CGRect)?
+    private static let log = Logger(subsystem: "dev.serafim.fast", category: "SplitFlight")
+
+    private func skipped(_ reason: String) -> Bool {
+        Self.log.notice("Flight skipped: \(reason, privacy: .public)")
+        return false
+    }
     private var shelf: CGRect = .zero
     private var rail: CGRect = .zero
     private var order: [Tab.ID] = []
     private var cards: [Tab.ID: CGRect] = [:]
-    private var picture: (id: Tab.ID, image: NSImage)?
-    private var started: ((Bool) -> Void)?
-    private var overlay: NSPanel?
+    private var overlay: PaneFlightCanvas?
     private var strips: [CALayer] = []
     private var preview: CALayer?
     private var flyingID: Tab.ID?
+    private var minimizingFlight = false
     private weak var window: NSWindow?
     private var fallbackRail: CGRect = .zero
 
@@ -1493,6 +1521,62 @@ final class SplitPaneFlight {
         rule.line(to: CGPoint(x: max(1, size.width - 1), y: 36))
         ink.withAlphaComponent(0.12).setStroke()
         rule.stroke()
+    }
+
+    /// Web snapshots contain the document only. Carry its actual browser
+    /// band in the same picture so it cannot arrive a frame after the page.
+    static func picture(_ page: NSImage, of tab: Tab, in browser: Browser, size: CGSize) -> NSImage {
+        guard !tab.hasNativePage, size.width > 0, size.height > 0 else { return page }
+        let height = min(size.height, AddressBar.height(sidebar: browser.prefs.sidebar, carded: true))
+        let tone = tab.tone.map { Tone($0) }
+        // The live band contains AppKit hit targets, which ImageRenderer
+        // cannot draw. Render only its visual elements for the moving image.
+        let ink = (tone?.scheme ?? .dark) == .dark ? Color.white : Color.black
+        let bar = ZStack {
+            (tone?.color ?? Palette.ground)
+            Text(tab.address?.host() ?? tab.label)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, min(100, size.width * 0.25))
+            HStack(spacing: 12) {
+                SplitGrip()
+                Image(systemName: "chevron.left")
+                Image(systemName: "chevron.right").opacity(0.5)
+                if size.width >= 400 { Image(systemName: "arrow.clockwise") }
+                Spacer(minLength: 0)
+                if size.width >= 400 {
+                    Image(systemName: "camera")
+                    Image(systemName: "slider.horizontal.3")
+                }
+                Image(systemName: "minus")
+                Image(systemName: "xmark")
+            }
+            .font(.system(size: 15, weight: .medium))
+            .padding(.horizontal, 12)
+        }
+        .foregroundStyle(ink)
+        .frame(width: size.width, height: height)
+        let renderer = ImageRenderer(content: bar)
+        renderer.scale = 2
+        guard let band = renderer.nsImage else { return page }
+        let image = NSImage(size: size)
+        image.lockFocusFlipped(true)
+        page.draw(in: CGRect(x: 0, y: height, width: size.width, height: size.height - height),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        band.draw(in: CGRect(x: 0, y: 0, width: size.width, height: height),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        image.unlockFocus()
+        return image
+    }
+
+    /// A page snapshot may arrive after takeoff. Use it if this pane is
+    /// still on its way to the shelf, without restarting the animation.
+    func updatePicture(_ image: NSImage, for id: Tab.ID) {
+        guard flyingID == id, minimizingFlight, let bitmap = Self.bitmap(image) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setPicture(bitmap)
+        CATransaction.commit()
     }
 
     /// A lightweight stand-in for a pane whose engine has no snapshot yet.
@@ -1572,23 +1656,9 @@ final class SplitPaneFlight {
         return image
     }
 
-    func park(_ id: Tab.ID, from frame: CGRect, started: @escaping (Bool) -> Void) {
-        stop()
-        parked = (id, frame)
-        picture = nil
-        self.started = started
-    }
-
-    func pictured(_ id: Tab.ID, image: NSImage) {
-        guard parked?.id == id else { return }
-        picture = (id, image)
-        flyToShelf()
-    }
-
     func shelfArea(_ frame: CGRect) {
         guard frame.width > 0, frame.height > 0 else { return }
         shelf = frame
-        flyToShelf()
     }
 
     /// The reserved preview lane, measured from the window's top edge even
@@ -1596,7 +1666,6 @@ final class SplitPaneFlight {
     func shelfRail(_ frame: CGRect) {
         guard frame.width > 0 else { return }
         rail = frame
-        flyToShelf()
     }
 
     var parkingTarget: CGRect? {
@@ -1609,7 +1678,6 @@ final class SplitPaneFlight {
     func shelfOrder(_ ids: [Tab.ID]) {
         order = ids
         cards = cards.filter { ids.contains($0.key) }
-        flyToShelf()
     }
 
     func clearShelf() {
@@ -1626,8 +1694,8 @@ final class SplitPaneFlight {
     /// A newly parked pane is appended at the trailing edge. Its button
     /// need not have mounted yet: the viewport already excludes Add.
     private func target(_ id: Tab.ID, trailing: Bool = false, ids: [Tab.ID]? = nil) -> CGRect? {
-        let reserved = rail.width > 0 ? rail : fallbackRail
-        let lane = trailing ? reserved : (shelf.width > 0 ? shelf : reserved)
+        let reserved = rail.width >= MinimizedSplitShelf.previewWidth && rail.height > 0 ? rail : fallbackRail
+        let lane = trailing ? reserved : (shelf.width >= MinimizedSplitShelf.previewWidth ? shelf : reserved)
         let order = ids ?? self.order
         guard lane.width >= MinimizedSplitShelf.previewWidth, lane.height > 0,
               let slot = order.firstIndex(of: id) else { return nil }
@@ -1642,80 +1710,91 @@ final class SplitPaneFlight {
                       y: lane.minY, width: width, height: lane.height)
     }
 
-    func finishWithoutFlight(_ id: Tab.ID) {
-        guard parked?.id == id else { return }
-        parked = nil
-        picture = nil
-        let completion = started
-        started = nil
-        completion?(false)
+    /// Start from the reserved lane immediately. Neither the web engine's
+    /// snapshot nor SwiftUI's next shelf layout pass is required to fly.
+    func minimize(_ id: Tab.ID, from frame: CGRect, order: [Tab.ID], image: NSImage,
+                  landed: @escaping () -> Void) -> Bool {
+        guard let destination = target(id, trailing: true, ids: order) else { return skipped("minimize shelf geometry") }
+        return fly(id, image: image, from: frame, to: destination, minimizing: true, landed: landed)
     }
 
-    private func flyToShelf() {
-        guard let parked, let thumbnail = target(parked.id, trailing: true), let picture,
-              parked.id == picture.id else { return }
-        self.parked = nil
-        let animated = fly(parked.id, image: picture.image, from: parked.frame, to: thumbnail, minimizing: true)
-        let completion = started
-        started = nil
-        DispatchQueue.main.async { completion?(animated) }
-    }
-
-    func restore(_ id: Tab.ID, to frame: CGRect, from dragged: CGRect? = nil,
-                 order: [Tab.ID], image: NSImage?) -> Bool {
-        parked = nil
-        picture = nil
-        started = nil
-        guard let from = dragged ?? target(id, ids: order), let image else { stop(); return false }
-        return fly(id, image: image, from: from, to: frame, minimizing: false)
+    func restore(_ id: Tab.ID, to frame: CGRect,
+                 order: [Tab.ID], image: NSImage?, landed: @escaping () -> Void) -> Bool {
+        // The hand chooses the destination slot. The flight always leaves
+        // the parked card, even if the pointer was released over a pane.
+        guard let from = target(id, ids: order) else { stop(); return skipped("restore shelf geometry") }
+        guard let image else { stop(); return skipped("restore image") }
+        return fly(id, image: image, from: from, to: frame, minimizing: false, landed: landed)
     }
 
     private func stop() {
-        if let overlay {
-            overlay.parent?.removeChildWindow(overlay)
-            overlay.orderOut(nil)
-            overlay.close()
-        }
+        overlay?.removeFromSuperview()
         overlay = nil
         strips = []
         preview = nil
         flyingID = nil
+        minimizingFlight = false
     }
 
-    private func fly(_ id: Tab.ID, image: NSImage, from: CGRect, to: CGRect, minimizing: Bool) -> Bool {
+    /// Some AppKit images have no direct CGImage representation. Rasterize
+    /// those too, so the image representation cannot decide whether to fly.
+    private static func bitmap(_ image: NSImage) -> CGImage? {
+        if let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           bitmap.width > 0, bitmap.height > 0 { return bitmap }
+        let size = image.size
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, 1800 / max(size.width, size.height))
+        let width = max(1, Int((size.width * scale).rounded()))
+        let height = max(1, Int((size.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: CGRect(x: 0, y: 0, width: width, height: height),
+                   from: .zero, operation: .copy, fraction: 1)
+        context.flushGraphics()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage
+    }
+
+    private func fly(_ id: Tab.ID, image: NSImage, from: CGRect, to: CGRect, minimizing: Bool,
+                     landed: @escaping () -> Void) -> Bool {
         stop()
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              from.width > 0, from.height > 0, to.width > 0, to.height > 0,
-              let window, let content = window.contentView,
-              let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
-        // A transparent child window is above WebKit and Chromium's native
-        // surfaces as well as SwiftUI. It never takes mouse or keyboard focus.
-        let screen = window.convertToScreen(content.convert(content.bounds, to: nil))
-        let panel = PaneFlightPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel],
-                                    backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.isReleasedWhenClosed = false
-        let canvas = PaneFlightCanvas(frame: CGRect(origin: .zero, size: screen.size))
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return skipped("reduce motion") }
+        guard from.width > 0, from.height > 0, to.width > 0, to.height > 0 else { return skipped("pane geometry") }
+        guard let window, let content = window.contentView else { return skipped("window") }
+        guard let bitmap = Self.bitmap(image) else { return skipped("image conversion") }
+        // Use the same window surface as the tab deck. A child window can
+        // appear a frame late or behind a native page, especially in full screen.
+        var top = content
+        while let parent = top.superview { top = parent }
+        let canvas = PaneFlightCanvas(frame: top.convert(content.bounds, from: content))
+        canvas.autoresizingMask = [.width, .height]
         canvas.wantsLayer = true
-        panel.contentView = canvas
-        guard let layer = canvas.layer else { return false }
+        top.addSubview(canvas, positioned: .above, relativeTo: nil)
+        // AppKit may replace a view's backing layer when it joins a
+        // layer-backed hierarchy. Animate only the layer attached to the
+        // window, never the one the detached view happened to have.
+        guard let layer = canvas.layer else { canvas.removeFromSuperview(); return skipped("window layer") }
+        let height = content.bounds.height
         // Use one coordinate system for the overlay: Core Animation's
         // bottom-left coordinates. SwiftUI's global frames start at the top.
         layer.isGeometryFlipped = false
         layer.isOpaque = false
         layer.backgroundColor = NSColor.clear.cgColor
-        overlay = panel
+        overlay = canvas
         flyingID = id
+        minimizingFlight = minimizing
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        var animations: [(CALayer, String, CAAnimation)] = []
         let full = minimizing ? from : to
         let shelf = minimizing ? to : from
         let small = shelf
         let card = CALayer()
-        card.frame = CGRect(x: shelf.minX, y: screen.height - shelf.maxY, width: shelf.width, height: shelf.height)
+        card.frame = CGRect(x: shelf.minX, y: height - shelf.maxY, width: shelf.width, height: shelf.height)
         card.contentsGravity = .resize
         card.cornerRadius = Radius.control
         card.cornerCurve = .continuous
@@ -1729,7 +1808,7 @@ final class SplitPaneFlight {
         reveal.keyTimes = minimizing ? [0, 0.86, 1] : [0, 0.14, 1]
         reveal.duration = Self.duration
         card.opacity = minimizing ? 1 : 0
-        card.add(reveal, forKey: "reveal")
+        animations.append((card, "reveal", reveal))
         let count = min(48, bitmap.height)
         for index in 0..<count {
             let strip = CALayer()
@@ -1742,7 +1821,7 @@ final class SplitPaneFlight {
             dissolve.keyTimes = reveal.keyTimes
             dissolve.duration = Self.duration
             strip.opacity = minimizing ? 0 : 1
-            strip.add(dissolve, forKey: "dissolve")
+            animations.append((strip, "dissolve", dissolve))
             var bounds: [NSValue] = []
             var positions: [NSValue] = []
             let samples = 24
@@ -1752,10 +1831,10 @@ final class SplitPaneFlight {
                 let p = minimizing ? eased : 1 - eased
                 let rect = Self.stripFrame(index: index, count: count, progress: p, full: full, small: small)
                 bounds.append(NSValue(rect: CGRect(origin: .zero, size: rect.size)))
-                positions.append(NSValue(point: CGPoint(x: rect.midX, y: screen.height - rect.midY)))
+                    positions.append(NSValue(point: CGPoint(x: rect.midX, y: height - rect.midY)))
                 if step == samples {
                     strip.bounds = CGRect(origin: .zero, size: rect.size)
-                    strip.position = CGPoint(x: rect.midX, y: screen.height - rect.midY)
+                    strip.position = CGPoint(x: rect.midX, y: height - rect.midY)
                 }
             }
             for (key, values) in [("bounds", bounds), ("position", positions)] {
@@ -1763,16 +1842,30 @@ final class SplitPaneFlight {
                 animation.values = values
                 animation.calculationMode = .linear
                 animation.duration = Self.duration
-                strip.add(animation, forKey: key)
+                animations.append((strip, key, animation))
             }
         }
         setPicture(bitmap)
+        // Set a shared start after preparing every strip. Preparing the
+        // keyframes can take longer than a display frame on a large window.
+        let lead: TimeInterval = 1 / 60
+        let start = layer.convertTime(CACurrentMediaTime(), from: nil) + lead
+        for (host, key, animation) in animations {
+            animation.beginTime = start
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            host.add(animation, forKey: key)
+        }
         CATransaction.commit()
-        window.addChildWindow(panel, ordered: .above)
-        panel.orderFront(nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.duration + 0.02) { [weak self, weak panel] in
-            guard let self, let panel, self.overlay === panel else { return }
-            self.stop()
+        // A transaction completion can run immediately if AppKit discarded
+        // an unattached layer. The flight owns its lifetime independently.
+        DispatchQueue.main.asyncAfter(deadline: .now() + lead + Self.duration) { [weak self, weak canvas] in
+            guard let self, let canvas, self.overlay === canvas else { return }
+            landed()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak canvas] in
+                guard let self, let canvas, self.overlay === canvas else { return }
+                self.stop()
+            }
         }
         return true
     }
@@ -1813,11 +1906,6 @@ final class SplitPaneFlight {
             preview.contents = bitmap.cropping(to: crop)
         }
     }
-}
-
-private final class PaneFlightPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }
 
 private final class PaneFlightCanvas: NSView {

@@ -7031,6 +7031,12 @@ final class Bench {
             case "select":
                 guard let target else { answer(missing(request)); return }
                 act = { browser.select(target) }
+            case "minimize-pane":
+                guard let target else { answer(missing(request)); return }
+                act = { browser.minimizePane(target.id) }
+            case "restore-pane":
+                guard let target else { answer(missing(request)); return }
+                act = { browser.restorePane(target.id) }
             case "close":
                 guard let target else { answer(missing(request)); return }
                 act = { browser.close(target) }
