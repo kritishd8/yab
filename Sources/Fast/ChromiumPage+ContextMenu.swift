@@ -101,6 +101,7 @@ struct ChromiumMenuRow: Equatable {
         case back, forward, reload
         case inspect, viewSource
         case selectionCommand(String?), hide, capture, saveMedia(URL), share(URL)
+        case sendNote(String, Bool)
     }
     let title: String
     let id: String?
@@ -151,6 +152,7 @@ struct ChromiumMenuRow: Equatable {
             }
             rows.append(ChromiumMenuRow(title: "Copy Link", id: "WKMenuItemIdentifierCopyLink", action: .copy(c.copyLink)))
             if ["http", "https"].contains(scheme) {
+                rows.append(ChromiumMenuRow(title: "Send Link to Note…", id: nil, action: .sendNote(link.absoluteString, true)))
                 rows.append(ChromiumMenuRow(title: "Share\u{2026}", id: "WKMenuItemIdentifierShareMenu", action: .share(link)))
             }
             if let address = PageView.emailAddress(link) {
@@ -205,6 +207,7 @@ struct ChromiumMenuRow: Equatable {
                 rows.append(ChromiumMenuRow(title: "Go to “\(Address.pretty(url))”", id: "YabGoToSelectedURL", action: .goTo(url)))
             }
             rows.append(ChromiumMenuRow(title: "Search with \(searchName)", id: "WKMenuItemIdentifierSearchWeb", action: .search(words)))
+            rows.append(ChromiumMenuRow(title: "Send Selection to Note…", id: nil, action: .sendNote(words, false)))
             section(rows)
             section(commands.map { ChromiumMenuRow(title: SelectionCommand.menuTitle($0.name), id: nil, action: .selectionCommand($0.id)) }
                 + [ChromiumMenuRow(title: "More Commands\u{2026}", id: "YabMoreCommands", action: .selectionCommand(nil))])
@@ -467,6 +470,7 @@ extension ChromiumPage {
         case .forward: tab.forward()
         case .reload: tab.reload()
         case .selectionCommand(let id): tab.onSelectionCommand?(tab, id)
+        case .sendNote(let text, let link): tab.onSendNote?(tab, text, link)
         case .saveMedia(let url):
             let pointed = tab.pointedMedia.flatMap { CACurrentMediaTime() - $0.at < 30 ? $0.media : nil }
             tab.onMediaSave?(tab, VideoSave.pointed(source: url, heard: pointed, audio: audio))

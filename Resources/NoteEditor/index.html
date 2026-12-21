@@ -10,7 +10,15 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: transparent; color: var(--ink); }
 body { font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; overflow-wrap: anywhere; }
-.tiptap { min-height: 100vh; max-width: 850px; margin: 0 auto; padding: 26px 36px 100px; outline: none; caret-color: var(--ink); }
+#editor { min-height: 100vh; max-width: 850px; margin: 0 auto; padding: 26px 36px 100px; }
+.tiptap { min-height: 0; outline: none; caret-color: var(--ink); }
+.clip-anchor { margin-top: 12px; }
+.clip-preview { padding: 2px 0; }
+.clip-preview blockquote { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.clip-actions { display: flex; gap: 8px; margin-top: 10px; }
+.clip-actions button { padding: 5px 12px; font-size: 13px; }
+.clip-actions button:first-child { background: var(--ink); color: var(--panel); }
+.clip-preview.floating { position: fixed; z-index: 10; bottom: 16px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100vw - 32px)); padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0004; }
 .tiptap > :first-child { margin-top: 0; }
 p { margin: 3px 0; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; letter-spacing: -.025em; font-weight: 650; margin: 1.15em 0 .35em; color: var(--ink); }

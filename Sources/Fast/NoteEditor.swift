@@ -85,7 +85,7 @@ struct NoteEditor: View {
                     Rectangle().fill(Palette.ink.opacity(0.06)).frame(height: 1).allowsHitTesting(false)
                 }
             }
-            NoteWebArea(note: note, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
+            NoteWebArea(note: note, clip: note.incomingClip, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
                         holding: holding, following: following, tracking: tracking,
                         protectsViewportGrowth: protectsViewportGrowth, sidebarPin: sidebarPin)
                 .id(ObjectIdentifier(note))
@@ -294,6 +294,7 @@ private struct NoteMenuStyle: ButtonStyle {
 private struct NoteWebArea: NSViewRepresentable {
     @Environment(\.colorScheme) private var scheme
     let note: TabNote
+    let clip: NoteClip?
     let tab: Tab?
     let browser: Browser?
     let wantsFocus: Bool
@@ -342,6 +343,7 @@ private struct NoteWebArea: NSViewRepresentable {
 
     func updateNSView(_ stage: StageView, context: Context) {
         let bridge = context.coordinator
+        if bridge.ready { bridge.showClip(clip) }
         bridge.browser = browser
         bridge.tab = tab
         stage.following = following
@@ -379,6 +381,7 @@ private struct NoteWebArea: NSViewRepresentable {
 
 @MainActor
 final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    private var shownClip: NoteClip?
     static let origin = URL(string: "https://\(Bundle.main.bundleIdentifier?.lowercased() ?? "app.yab")/")!
     let note: TabNote
     weak var toaster: Toaster?
@@ -403,6 +406,18 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func run(_ action: String, value: Int = 0) {
         guard ready else { return }
         call("window.yabNote.run(action, value)", ["action": action, "value": value])
+    }
+
+    func showClip(_ clip: NoteClip?) {
+        guard ready, shownClip != clip else { return }
+        shownClip = clip
+        let value: Any = clip.map { ["text": $0.text] } as Any? ?? NSNull()
+        call("window.yabNote.clip(value)", ["value": value])
+    }
+
+    func append(_ clip: NoteClip, scroll: Bool = false) {
+        guard ready else { return }
+        call("window.yabNote.append(blocks, scroll)", ["blocks": clip.blocks, "scroll": scroll])
     }
 
     func choose(_ index: Int) {
@@ -471,6 +486,12 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         switch type {
+        case "clipAction":
+            guard let clip = note.incomingClip else { return }
+            note.incomingClip = nil
+            if body["action"] as? String == "add" {
+                note.append(clip, scroll: body["floating"] as? Bool == true)
+            }
         case "preview":
             if let raw = body["url"] as? String, let url = URL(string: raw) { preview(url) }
         case "openLink":
@@ -481,6 +502,7 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             }
         case "ready":
             ready = true
+            showClip(note.incomingClip)
             peek = PeekClick.read(in: Store.settings).rawValue
             call("window.yabNote.peekModifier(peek)", ["peek": peek])
             focus()

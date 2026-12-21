@@ -198,7 +198,7 @@ final class Query: ObservableObject {
 /// The things the app can do, found by name in the field, so "private",
 /// "history" or "settings" is a place to go like any other.
 enum Command: String, CaseIterable {
-    case newWindow, newTab, newNote, privateTab, reopen
+    case newWindow, newTab, newNote, sendToNote, privateTab, reopen
     /// A window whose tabs are its own, in no space (BlankWindow.swift).
     case blankWindow
     case history, downloads, bookmarks, passwords, autofill, settings
@@ -281,6 +281,7 @@ enum Command: String, CaseIterable {
         case .newWindow: return "New Window"
         case .newTab: return "New Tab"
         case .newNote: return "New Note"
+        case .sendToNote: return "Send to Note"
         case .mail: return "Open Mail"
         case .privateTab: return "New Private Window"
         case .blankWindow: return "Blank Window"
@@ -504,6 +505,7 @@ enum Command: String, CaseIterable {
         case .newWindow: return "normal regular browsing open"
         case .newTab: return "blank open empty"
         case .newNote: return "write text memo notebook"
+        case .sendToNote: return "capture selection link text existing note"
         case .mail: return "messages letters gmail inbox"
         case .privateTab: return "shy secret window"
         case .blankWindow: return "empty window apart tabs of its own"
@@ -604,6 +606,7 @@ enum Command: String, CaseIterable {
         case .newWindow: return "yab.window.plus"
         case .newTab: return "yab.tab.plus"
         case .newNote: return "note.text"
+        case .sendToNote: return "note.text"
         case .mail: return "yab.mail"
         case .privateTab: return "incognito"
         case .blankWindow: return "yab.window"
@@ -800,6 +803,8 @@ enum Command: String, CaseIterable {
         }
         let page = browser.active.map { !$0.isBlank } ?? false
         switch self {
+        case .sendToNote:
+            return browser.fieldGuest == nil && browser.active.map { !$0.isBlank && !$0.hasNativePage } == true
         case .pasteAndMatchStyle: return browser.query.pasteStyleTarget.canPaste(restoring: true)
         case .importYabPasswords: return browser.passwordImportRoute.available
         case .customizeSite: return browser.fieldGuest == nil && browser.active.map { !$0.shy && BoostEditorLook.host($0.address) != nil } == true
@@ -894,6 +899,7 @@ enum Command: String, CaseIterable {
         case .pasteAndMatchStyle: browser.query.pasteStyleTarget.perform(restoring: true)
         case .newWindow: browser.newWindow()
         case .newNote: browser.newNote()
+        case .sendToNote: browser.sendPageToNote()
         case .newTab:
             if browser.tabs.isEmpty { browser.pressNewTab() } else { browser.newTab() }
         case .mail: browser.toggleMail()

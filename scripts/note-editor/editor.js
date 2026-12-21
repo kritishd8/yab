@@ -10,6 +10,44 @@ let editor
 let slash = null
 let chosen = 0
 let peekModifier = 'shift'
+let clipAnchor, clipPreview
+let clipFrame = 0
+function placeClip() {
+  clipFrame = 0
+  if (!clipAnchor || !clipPreview) return
+  const top = clipAnchor.getBoundingClientRect().top
+  clipPreview.classList.toggle('floating', top < 0 || top > innerHeight - 48)
+}
+function scheduleClip() {
+  if (clipPreview && !clipFrame) clipFrame = requestAnimationFrame(placeClip)
+}
+window.addEventListener('scroll', scheduleClip, true)
+window.addEventListener('resize', scheduleClip)
+function showClip(value) {
+  if (!clipAnchor) return
+  clipAnchor.replaceChildren()
+  clipPreview = null
+  clipAnchor.hidden = !value
+  if (!value) return
+  const preview = document.createElement('div')
+  preview.className = 'clip-preview'
+  preview.contentEditable = 'false'
+  const quote = document.createElement('blockquote')
+  quote.textContent = value.text
+  const actions = document.createElement('div')
+  actions.className = 'clip-actions'
+  for (const [label, action] of [['Add to Note', 'add'], ['Dismiss', 'dismiss']]) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.onclick = () => send({ type: 'clipAction', action, floating: preview.classList.contains('floating') })
+    actions.append(button)
+  }
+  preview.append(quote, actions)
+  clipAnchor.append(preview)
+  clipPreview = preview
+  placeClip()
+}
 const linkPopup = document.querySelector('#link-popover')
 const linkInput = linkPopup.querySelector('input')
 let linkEdit = null
@@ -441,11 +479,32 @@ window.yabNote = {
       onSelectionUpdate() { state(); updateMenu() },
       onBlur() { setTimeout(() => { if (!editor?.isFocused) closeMenu() }, 150) },
     })
+    clipAnchor = document.createElement('div')
+    clipAnchor.className = 'clip-anchor'
+    clipAnchor.contentEditable = 'false'
+    clipAnchor.hidden = true
+    const root = document.querySelector('#editor')
+    root.append(clipAnchor)
+    root.addEventListener('mousedown', event => {
+      if (event.target === root) {
+        event.preventDefault()
+        editor.commands.focus('end')
+      }
+    })
+    new ResizeObserver(scheduleClip).observe(root)
     state()
     send({ type: 'ready' })
   },
   theme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light' },
   focus() { editor?.commands.focus() },
+  clip(value) { showClip(value) },
+  append(blocks, scroll) {
+    if (!editor || !Array.isArray(blocks)) return
+    editor.commands.insertContentAt(editor.state.doc.content.size, [...blocks, { type: 'paragraph' }])
+    if (scroll) requestAnimationFrame(() => requestAnimationFrame(() => {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+    }))
+  },
   exportMarkdown(action) { if (editor) send({ type: 'markdown', action, text: editor.getMarkdown() }) },
   choose(index) { runSlash(index) },
   run(action, value) {
