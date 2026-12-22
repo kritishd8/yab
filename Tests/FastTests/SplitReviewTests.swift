@@ -103,16 +103,18 @@ struct SplitReviewTests {
         try withBrowser { browser in
             let entry = Session.Entry(url: NotePage.url(UUID()).absoluteString, title: "Shared", kept: true,
                                       id: UUID().uuidString, note: "Original")
-            let tab = try #require(browser.keptCopy(entry, space: UUID()))
-            defer { tab.close() }
+            let tab = try #require(browser.keptCopy(entry, space: browser.spaceID))
+            var nests: [String: Nest] = [:]
+            browser.takeKept(entry, into: tab, nests: &nests)
+            browser.lay([tab])
+            browser.activeID = tab.id
             let note = try #require(tab.note)
             note.text = "Local edit"
             var renamed = entry
             renamed.name = "Renamed elsewhere"
-            var nests: [String: Nest] = [:]
-            browser.takeKept(renamed, into: tab, nests: &nests)
+            browser.followKept([renamed], in: browser.spaceID)
             #expect(tab.note === note && tab.note?.saved == "Local edit")
-            note.sharedVersion = note.saved
+            #expect(note.sharedVersion == "Local edit")
             var remote = renamed
             remote.note = "Remote edit"
             browser.takeKept(remote, into: tab, nests: &nests)
