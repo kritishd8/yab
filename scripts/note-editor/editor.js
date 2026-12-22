@@ -398,11 +398,6 @@ const Shortcuts = Extension.create({
   },
 })
 window.yabNote = {
-  replace(content) {
-    if (!editor) return
-    const value = content.doc ? JSON.parse(content.doc) : content.html || content.text || ''
-    editor.commands.setContent(value, { emitUpdate: true, ...(content.text ? { contentType: 'markdown' } : {}) })
-  },
   peekModifier(value) { peekModifier = value === 'option' ? 'option' : 'shift' },
   preview(url, card) { for (const listener of [...(previews.get(url) || [])]) listener(card) },
   init(initial, dark, peek) {
@@ -500,7 +495,12 @@ window.yabNote = {
     state()
     send({ type: 'ready' })
   },
-  theme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light' },
+  theme(dark, space, ink) {
+    const root = document.documentElement
+    root.dataset.theme = dark ? 'dark' : 'light'
+    if (space) root.style.setProperty('--space', space)
+    if (ink) root.style.setProperty('--space-ink', ink)
+  },
   focus() { editor?.commands.focus() },
   clip(value) { showClip(value) },
   append(blocks, scroll) {

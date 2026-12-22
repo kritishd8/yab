@@ -336,6 +336,12 @@ enum AgentSetup {
 
     For Yab settings, inspect `native_context` and `native_actions`, then use a listed action with
     `native_apply`. Use `\(command) guide` for more examples and `\(command) guide setup` for setup.
+    For notes, read the tab's content and name first. Use notes.append to preserve existing
+    formatting, notes.capture for a sourced quote or link, and notes.replace only to replace all
+    content. Split details include member and parked tab IDs. Use split.open, split.add,
+    split.park, split.restore, split.rename, split.reorder, split.resize or split.close as needed. Read routines with
+    native_context section routines; routines.create, routines.update, routines.set_enabled
+    and routines.run require confirmation. Check each action's schema and result.
     If the command is missing, the user can install it in Settings › Developers.
     If agents are disabled, ask the user to enable Let agents use Yab there.
     """ }

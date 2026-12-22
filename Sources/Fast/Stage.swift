@@ -43,7 +43,7 @@ struct Page: View {
             Group {
                 if let browser = tab.delegate as? Browser {
                     NoteEditor(note: note, wantsFocus: noteFront, close: {
-                        if browser.side(of: tab.id) != .whole { browser.leaveSplit(tab.id) }
+                        if browser.side(of: tab.id) != .whole { browser.splitCross(tab.id) }
                         else { browser.close(tab) }
                     }, toaster: browser.toaster, bandHeight: noteBandHeight,
                        carriedTab: tab, browser: browser, holding: holding, following: following,

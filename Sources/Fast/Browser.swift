@@ -2192,6 +2192,38 @@ final class Browser: NSObject, ObservableObject, Relaying {
     }
     /// Kept across row redraws when the first click selects a different tab.
     @ObservationIgnored private var lastTabTap: (id: Tab.ID, at: TimeInterval)?
+    /// The inline field is editing the group, not the first tab's title.
+    private(set) var editingSplit: Tab.ID?
+
+    func splitTitle(_ pair: Pair) -> String {
+        if let name = pair.name, !name.isEmpty { return name }
+        return pair.visible.compactMap { tab(id: $0) }.map { tab in
+            if let short = ShortNames.shared.name(for: tab, inSplit: true) { return short }
+            if tab.name == nil, let host = tab.address?.host() {
+                return MarkdownLink.title(tab.rowLabel, host: host)
+            }
+            return tab.rowLabel
+        }.joined(separator: " · ")
+    }
+
+    func beginSplitEdit(_ pair: Pair) {
+        guard let current = self.pair(of: pair.first) else { return }
+        editingHome = false
+        editingSplit = current.first
+        tabDraft = splitTitle(current)
+        editingTab = current.first
+        tabEditBegan()
+    }
+
+    func tapSplit(_ pair: Pair) {
+        let event = NSApp.currentEvent
+        let now = event.map { [.leftMouseUp, .leftMouseDown].contains($0.type) } == true
+            ? event!.timestamp : ProcessInfo.processInfo.systemUptime
+        let second = lastTabTap.map { $0.id == pair.first && now - $0.at < NSEvent.doubleClickInterval } == true
+        lastTabTap = second ? nil : (pair.first, now)
+        if second { beginSplitEdit(pair) }
+        else if let tab = tab(id: pair.visible.first(where: { $0 == activeID }) ?? pair.visible.first ?? pair.first) { select(tab) }
+    }
 
     /// An agent's tabs of mail's space opened as tabs, from their peek
     /// (⌘O, the knob) or with ⌘: their row goes to the tab after that, never
@@ -2237,6 +2269,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     }
 
     func beginTabEdit(_ tab: Tab) {
+        editingSplit = nil
         tabDraft = tab.label
         if editingHome { editingHome = false }
         editingTab = tab.id
@@ -2245,6 +2278,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
 
     /// The same field with a home in it, Edit…'s (Browser.beginHomeEdit).
     func beginTabEdit(_ tab: Tab, home: String) {
+        editingSplit = nil
         tabDraft = home
         editingHome = true
         editingTab = tab.id
@@ -2271,6 +2305,18 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// refused: the field shakes and stays.
     func commitTabEdit() {
         if startsArranging { return arranging { commitTabEdit() } }
+        if let id = editingSplit {
+            let typed = tabDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let index = pairs.firstIndex(where: { $0.first == id }) {
+                var updated = pairs[index]
+                updated.name = nil
+                updated.name = typed.isEmpty || typed == splitTitle(updated) ? nil : typed
+                pairs[index] = updated
+                writeSession(now: true)
+            }
+            cancelTabEdit()
+            return
+        }
         // A tab gone while it was edited (closed, moved away) leaves no
         // edit behind to hold Return, Tab and the agents' gates.
         guard let tab = self.tab(id: editingTab) else { return cancelTabEdit() }
@@ -2292,6 +2338,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     }
 
     func cancelTabEdit() {
+        editingSplit = nil
         // Written only when a title was being edited: every write of a
         // published value has the window drawn again, changed or not, and
         // every change of space and of tab puts the edit down.
@@ -3816,7 +3863,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             return Session.Pair(first: a, second: b, share: Double(pair.share),
                                 minimized: pair.minimized.flatMap { written[$0] },
                                 more: (pair.more ?? []).compactMap { written[$0] },
-                                parked: (pair.parked ?? []).compactMap { written[$0] })
+                                parked: (pair.parked ?? []).compactMap { written[$0] }, name: pair.name)
         }
         // Left with none in front, or on one never written (a private tab,
         // a blank one): none in front when it comes back, not its first pin

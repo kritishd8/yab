@@ -2,6 +2,24 @@ import SwiftUI
 import AppKit
 import WebKit
 
+/// What the cross on a split pane does. Explicit tab and split commands keep
+/// their own behavior.
+enum SplitCrossAction: String, CaseIterable, Sendable {
+    case remove, close
+
+    static let key = "split.cross-action"
+    var title: String {
+        switch self {
+        case .remove: return "Remove from Split View"
+        case .close: return "Close Tab"
+        }
+    }
+
+    nonisolated static func read(in store: UserDefaults) -> Self {
+        store.string(forKey: key).flatMap(Self.init(rawValue:)) ?? .remove
+    }
+}
+
 // Two tabs side by side in the window.
 //
 // Both stay tabs like any other: in the row, in the session, in ⌃Tab's
@@ -36,6 +54,8 @@ struct Pair: Equatable, Codable {
     /// Additional panes in row order. Nil in older sessions and two-pane splits.
     var more: [Tab.ID]? = nil
     var parked: [Tab.ID]? = nil
+    /// An optional name for the group, independent of its tabs' names.
+    var name: String? = nil
 
     var members: [Tab.ID] { [first, second] + (more ?? []) }
     var resting: [Tab.ID] { (minimized.map { [$0] } ?? []) + (parked ?? []) }
@@ -78,7 +98,7 @@ struct Pair: Equatable, Codable {
             let parked = (kept.parked ?? []).compactMap { made[$0] }.filter { ids.contains($0) && $0 != minimized }
             return Pair(first: ids[0], second: ids[1], share: min(most, max(least, CGFloat(kept.share))),
                         minimized: minimized, more: ids.count > 2 ? Array(ids.dropFirst(2)) : nil,
-                        parked: parked.isEmpty ? nil : parked)
+                        parked: parked.isEmpty ? nil : parked, name: kept.name)
         }
     }
 
@@ -240,6 +260,36 @@ final class SplitBook {
 }
 
 extension Browser {
+    /// Apply an agent's explicit layout change synchronously so its receipt
+    /// describes the committed layout, even when a pane flight is in progress.
+    func setPaneParked(_ id: Tab.ID, parked: Bool) -> Bool {
+        settleNow()
+        guard let index = pairs.firstIndex(where: { $0.contains(id) }), let pane = tab(id: id) else { return false }
+        let group = pairs[index]
+        if parked {
+            guard group.visible.contains(id), group.visible.count > 1 else { return false }
+            if activeID == id, let other = group.visible.first(where: { $0 != id }).flatMap({ tab(id: $0) }) { focus(other) }
+            pairs[index].park(id)
+        } else {
+            guard group.resting.contains(id) else { return false }
+            pairs[index].unpark(id)
+            pane.pairRest = false
+            if !pane.wake() { pane.revive() }
+            if stagePair?.contains(id) == true { focus(pane) } else { select(pane) }
+        }
+        restage()
+        rememberSplit()
+        return true
+    }
+
+    func renameSplit(containing id: Tab.ID, to name: String?) -> Bool {
+        guard let index = pairs.firstIndex(where: { $0.contains(id) }) else { return false }
+        let clean = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        pairs[index].name = clean?.isEmpty == false ? clean : nil
+        rememberSplit()
+        return true
+    }
+
     /// The pane parked above the current page, if its pair is in front.
     var minimizedPane: Tab.ID? {
         minimizedPanes.first
@@ -1435,8 +1485,19 @@ extension Browser {
         rememberSplit()
     }
 
-    /// The cross on a half's band: that half leaves the pair and stays a
-    /// tab, just after the other in the row; the other takes the width.
+    /// The action on a pane's cross, as chosen in Tabs settings.
+    func splitCross(_ id: Tab.ID) {
+        guard let tab = tab(id: id), pair(of: id) != nil else { return }
+        switch SplitCrossAction.read(in: Store.settings) {
+        case .remove:
+            leaveSplit(id)
+        case .close:
+            if let sheet = tab.routineSheet { Routines.shared.cancelDraft(sheet.routine.id) }
+            close(tab)
+        }
+    }
+
+    /// Separate a pane without closing its tab.
     func leaveSplit(_ id: Tab.ID) {
         guard let pair = pair(of: id) else { return }
         if pair.members.count > 2 {
@@ -1725,6 +1786,31 @@ extension Browser {
 
     func rememberSplit() {
         rememberSession()
+    }
+
+    /// Reorder a whole group, including panes on the shelf.
+    func reorderSplit(containing id: Tab.ID, order: [Tab.ID]) -> Bool {
+        guard let group = pair(of: id), order.count == group.members.count,
+              Set(order) == Set(group.members) else { return false }
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+        guard order.allSatisfy({ byID[$0] != nil }) else { return false }
+        settleNow()
+        var row = tabs
+        let slots = row.indices.filter { group.contains(row[$0].id) }
+        for (slot, pane) in zip(slots, order) { row[slot] = byID[pane]! }
+        lay(row)
+        rememberSplit()
+        return pair(of: id)?.members == order
+    }
+
+    func resizeSplit(containing id: Tab.ID, share: CGFloat) -> Bool {
+        guard share.isFinite, (Pair.least...Pair.most).contains(share),
+              let index = pairs.firstIndex(where: { $0.contains(id) && $0.members.count == 2 }) else { return false }
+        settleNow()
+        pairs[index].share = share
+        restage()
+        rememberSplit()
+        return true
     }
 }
 

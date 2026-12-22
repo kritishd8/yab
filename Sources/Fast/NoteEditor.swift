@@ -17,6 +17,8 @@ struct NoteEditor: View {
     var protectsViewportGrowth = false
     var sidebarPin = 0
     @State private var formats = false
+    @AppStorage(SplitCrossAction.key, store: Store.settings) private var splitCross = SplitCrossAction.remove.rawValue
+    private var splitCrossAction: SplitCrossAction { SplitCrossAction(rawValue: splitCross) ?? .remove }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,11 +44,10 @@ struct NoteEditor: View {
                         Button("Insert table") { note.editor?.run("table") }
                         Button("Copy note") { note.editor?.export("copy") }
                         Button("Save Markdown") { note.editor?.export("save") }
-                        Button("Version History") { note.prepareHistory(); note.historyPresented = true }
                         Divider()
                         if browser.splitBandWidth(tab.id) < 190 {
                             Button("Minimize") { browser.minimizePane(tab.id) }
-                            Button("Close split", action: close)
+                            Button(splitCrossAction.title, action: close)
                         }
                     } label: {
                         Symbol("ellipsis", size: 15, weight: .semibold)
@@ -58,7 +59,7 @@ struct NoteEditor: View {
                     .accessibilityLabel("Note pane controls")
                     if browser.splitBandWidth(tab.id) >= 190 {
                         tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
-                        tool("xmark", label: "Close split", action: close)
+                        tool("xmark", label: splitCrossAction.title, action: close)
                     }
                 } else {
                     tool("checklist", label: "Checklist") { note.editor?.run("check") }
@@ -67,17 +68,9 @@ struct NoteEditor: View {
                         note.editor?.export("copy")
                     }
                     tool("arrow.down.to.line", label: "Save Markdown") { note.editor?.export("save") }
-                    tool("clock.arrow.circlepath", label: "Version History") {
-                        note.prepareHistory()
-                        note.historyPresented = true
-                    }
-                    .popover(isPresented: $note.historyPresented, arrowEdge: .top) {
-                        NoteHistory(note: note) { note.historyPresented = false }
-                            .modifier(ActionMenuGlass())
-                    }
                     if let tab = carriedTab, let browser, browser.side(of: tab.id) != .whole {
                         tool("minus", label: "Minimize split pane") { browser.minimizePane(tab.id) }
-                        tool("xmark", label: "Close split", action: close)
+                        tool("xmark", label: splitCrossAction.title, action: close)
                     }
                 }
                 if let tab = carriedTab, let browser,
@@ -93,10 +86,6 @@ struct NoteEditor: View {
                 if bandHeight != nil {
                     Rectangle().fill(Palette.ink.opacity(0.06)).frame(height: 1).allowsHitTesting(false)
                 }
-            }
-            .popover(isPresented: Binding(get: { note.historyPresented && compactHistory }, set: { if !$0 { note.historyPresented = false } }), arrowEdge: .top) {
-                NoteHistory(note: note) { note.historyPresented = false }
-                    .modifier(ActionMenuGlass())
             }
             NoteWebArea(note: note, clip: note.incomingClip, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
                         holding: holding, following: following, tracking: tracking,
@@ -118,53 +107,6 @@ struct NoteEditor: View {
 
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         NoteTool(icon: icon, label: label, action: action)
-    }
-
-    private var compactHistory: Bool {
-        guard let tab = carriedTab, let browser else { return false }
-        return browser.side(of: tab.id) != .whole && browser.splitBandWidth(tab.id) < 310
-    }
-}
-
-private struct NoteHistory: View {
-    let note: TabNote
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Version History").font(.headline)
-            if note.versions.isEmpty {
-                Text("No versions yet").foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(note.versions) { version in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(version.date.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.system(size: 12, weight: .medium))
-                                    Spacer()
-                                    Button("Restore") {
-                                        note.restore(version)
-                                        dismiss()
-                                    }
-                                }
-                                Text(version.excerpt)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(3)
-                            }
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control))
-                        }
-                    }
-                }
-                .frame(maxHeight: 320)
-            }
-        }
-        .padding(12)
-        .frame(width: 290)
     }
 }
 
@@ -382,7 +324,7 @@ private struct NoteWebArea: NSViewRepresentable {
         context.coordinator.web = web
         context.coordinator.browser = browser
         context.coordinator.tab = tab
-        context.coordinator.dark = scheme == .dark
+        context.coordinator.appearance(dark: scheme == .dark, color: spaceColor)
         context.coordinator.wantsFocus = wantsFocus
         note.editor = context.coordinator
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "NoteEditor"),
@@ -412,11 +354,7 @@ private struct NoteWebArea: NSViewRepresentable {
         stage.hold(holding)
         stage.tracking = tracking
         if let web = bridge.web { stage.show(web, of: tab?.id, tab: tab) }
-        let dark = scheme == .dark
-        if bridge.dark != dark {
-            bridge.dark = dark
-            if bridge.ready { bridge.call("window.yabNote.theme(dark)", ["dark": dark]) }
-        }
+        bridge.appearance(dark: scheme == .dark, color: spaceColor)
         let peek = PeekClick.read(in: Store.settings).rawValue
         if bridge.ready, bridge.peek != peek {
             bridge.peek = peek
@@ -426,6 +364,11 @@ private struct NoteWebArea: NSViewRepresentable {
             bridge.wantsFocus = wantsFocus
             if wantsFocus { bridge.focus() }
         }
+    }
+
+    private var spaceColor: NSColor {
+        guard let browser else { return .controlAccentColor }
+        return SpacePaint(browser.prefs).color(dark: scheme == .dark)
     }
 
     static func dismantleNSView(_ stage: StageView, coordinator: NoteBridge) {
@@ -450,6 +393,8 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var tab: Tab?
     private var previews: [URL: [String: String]] = [:]
     var dark = true
+    private var spaceHex = "#72c9a9"
+    private var spaceInk = "#000000"
     var peek = ""
     var wantsFocus = false
     var ready = false
@@ -461,6 +406,20 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func call(_ script: String, _ arguments: [String: Any] = [:]) {
         web?.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+    }
+
+    func appearance(dark: Bool, color: NSColor) {
+        let hex = EyeDropperSampler.hex(color) ?? "#72c9a9"
+        let ink = color.contrast(with: .white) >= color.contrast(with: .black) ? "#ffffff" : "#000000"
+        guard self.dark != dark || spaceHex != hex || spaceInk != ink else { return }
+        self.dark = dark
+        spaceHex = hex
+        spaceInk = ink
+        if ready { sendAppearance() }
+    }
+
+    private func sendAppearance() {
+        call("window.yabNote.theme(dark, space, ink)", ["dark": dark, "space": spaceHex, "ink": spaceInk])
     }
 
     func run(_ action: String, value: Int = 0) {
@@ -478,11 +437,6 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func append(_ clip: NoteClip, scroll: Bool = false) {
         guard ready else { return }
         call("window.yabNote.append(blocks, scroll)", ["blocks": clip.blocks, "scroll": scroll])
-    }
-
-    func replace(with content: [String: String]) {
-        guard ready else { return }
-        call("window.yabNote.replace(content)", ["content": content])
     }
 
     func choose(_ index: Int) {
@@ -567,6 +521,7 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             }
         case "ready":
             ready = true
+            sendAppearance()
             showClip(note.incomingClip)
             peek = PeekClick.read(in: Store.settings).rawValue
             call("window.yabNote.peekModifier(peek)", ["peek": peek])

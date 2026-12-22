@@ -1374,7 +1374,7 @@ struct ContentView: View {
                         half: split, doors: side != .left,
                         // Of two halves, the one on the column's side.
                         columnDoor: side != (browser.flank == .right ? .left : .right), leadingInset: margins.leading,
-                        leave: split ? { [browser, id = tab.id] in browser.leaveSplit(id) } : nil
+                        leave: split ? { [browser, id = tab.id] in browser.splitCross(id) } : nil
                     )
                     .toned(worn)
                     // How tall a half's band is and its corners, for the

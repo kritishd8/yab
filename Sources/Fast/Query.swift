@@ -198,7 +198,7 @@ final class Query: ObservableObject {
 /// The things the app can do, found by name in the field, so "private",
 /// "history" or "settings" is a place to go like any other.
 enum Command: String, CaseIterable {
-    case newWindow, newTab, newNote, noteHistory, sendToNote, privateTab, reopen
+    case newWindow, newTab, newNote, sendToNote, privateTab, reopen
     /// A window whose tabs are its own, in no space (BlankWindow.swift).
     case blankWindow
     case history, downloads, bookmarks, passwords, autofill, settings
@@ -257,7 +257,7 @@ enum Command: String, CaseIterable {
     /// Existing menu actions share their metadata and routes in MenuCommands.
     case sharePage
     case back, forward, stopLoading, closeWindow, pasteAndGo, findNext, findPrevious
-    case nextTab, previousTab, moveTabLeft, moveTabRight, renameTab, pickAllTabs, moveTabToWindow
+    case nextTab, previousTab, moveTabLeft, moveTabRight, renameTab, renameSplit, pickAllTabs, moveTabToWindow
     case moveToWindow, copyTabToWindow, keepTab, releaseTab, sleepTabs, keepSiteAwake, allowSiteSleep
     case muteTab, unmuteTab, muteSite, unmuteSite, resetPinnedTab, replacePinnedURL, editPinnedURL
     case clearToday, tidyTabs, newSpace, manageSpaces, switchSpace, nextSpace, previousSpace
@@ -281,7 +281,6 @@ enum Command: String, CaseIterable {
         case .newWindow: return "New Window"
         case .newTab: return "New Tab"
         case .newNote: return "New Note"
-        case .noteHistory: return "Note Version History"
         case .sendToNote: return "Send to Note"
         case .mail: return "Open Mail"
         case .privateTab: return "New Private Window"
@@ -506,7 +505,6 @@ enum Command: String, CaseIterable {
         case .newWindow: return "normal regular browsing open"
         case .newTab: return "blank open empty"
         case .newNote: return "write text memo notebook"
-        case .noteHistory: return "restore previous revisions versions note"
         case .sendToNote: return "capture selection link text existing note"
         case .mail: return "messages letters gmail inbox"
         case .privateTab: return "shy secret window"
@@ -608,7 +606,6 @@ enum Command: String, CaseIterable {
         case .newWindow: return "yab.window.plus"
         case .newTab: return "yab.tab.plus"
         case .newNote: return "note.text"
-        case .noteHistory: return "clock.arrow.circlepath"
         case .sendToNote: return "note.text"
         case .mail: return "yab.mail"
         case .privateTab: return "incognito"
@@ -780,7 +777,7 @@ enum Command: String, CaseIterable {
             return true
         // Only its picking starts: nothing is taken until a click, and esc
         // leaves it.
-        case .capture, .noteHistory:
+        case .capture:
             return true
         case _ where arranges:
             return true
@@ -806,7 +803,6 @@ enum Command: String, CaseIterable {
         }
         let page = browser.active.map { !$0.isBlank } ?? false
         switch self {
-        case .noteHistory: return browser.fieldGuest == nil && browser.active?.note != nil
         case .sendToNote:
             return browser.fieldGuest == nil && browser.active.map { !$0.isBlank && !$0.hasNativePage } == true
         case .pasteAndMatchStyle: return browser.query.pasteStyleTarget.canPaste(restoring: true)
@@ -903,7 +899,6 @@ enum Command: String, CaseIterable {
         case .pasteAndMatchStyle: browser.query.pasteStyleTarget.perform(restoring: true)
         case .newWindow: browser.newWindow()
         case .newNote: browser.newNote()
-        case .noteHistory: browser.showNoteHistory()
         case .sendToNote: browser.sendPageToNote()
         case .newTab:
             if browser.tabs.isEmpty { browser.pressNewTab() } else { browser.newTab() }
@@ -1024,7 +1019,6 @@ enum Command: String, CaseIterable {
         case .reload: aliases += ["refresh"]
         case .hardReload: aliases += ["hard refresh", "force refresh"]
         case .newTab: aliases += ["newtab"]
-        case .noteHistory: aliases += ["note history", "version history", "restore note"]
         case .closeTab: aliases += ["archive tab", "closetab"]
         case .reader: aliases += ["reader"]
         case .floatVideo: aliases += ["picture in picture", "pip"]

@@ -124,6 +124,7 @@ enum TaskWords {
         // the steps to change it by hand (feedback #84).
         let subjects = ["profile", "sign-ins", "sign ins", "ctrl-tab", "ctrl tab", "recent tabs", "switcher", "theme", "dark", "light", "sidebar", "space", "spaces", "tabs", "tab", "font", "zoom", "gmail", "mail", "bookmark",
                         "setting", "search engine", "address bar", "full url", "background", "grain", "transparen", "peek", "player",
+                        "note", "split", "routine",
                         "picture in picture", "float", "developer", "devtools", "quit", "animation",
                         // Small Window and Air Traffic Control (links.*).
                         "small window", "window", "link", "domain", "site", "open in", "opens in",

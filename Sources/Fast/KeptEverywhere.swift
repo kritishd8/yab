@@ -174,7 +174,7 @@ enum KeptEverywhere {
         let front = own.front.flatMap { $0 < 0 ? $0 : at[$0] }
         let pairs = (own.pairs ?? []).compactMap { pair -> Session.Pair? in
             guard let a = at[pair.first], let b = at[pair.second], a != b else { return nil }
-            return Session.Pair(first: a, second: b, share: pair.share)
+            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
         }
         return Joined(shape: Session.Shape(tabs: restored + strays + today, front: front, pairs: pairs.isEmpty ? nil : pairs),
                       keyed: list.count + strays.count, strays: strays.count, fresh: own.tabs.isEmpty)
@@ -197,7 +197,7 @@ enum KeptEverywhere {
         let front = shape.front.flatMap { $0 < 0 ? $0 : at[$0] }
         let pairs = (shape.pairs ?? []).compactMap { pair -> Session.Pair? in
             guard let a = at[pair.first], let b = at[pair.second], a != b else { return nil }
-            return Session.Pair(first: a, second: b, share: pair.share)
+            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
         }
         return Session.Shape(tabs: list + rest, front: front, pairs: pairs.isEmpty ? nil : pairs)
     }
