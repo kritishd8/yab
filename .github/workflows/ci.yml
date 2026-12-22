@@ -26,7 +26,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, ci/yab-splits-e8ffc18]
 
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
           if [ "${{ github.event_name }}" = pull_request ]; then
             base="${{ github.event.pull_request.base.sha }}"
           else
-            base="${{ github.event.before }}"
+            base="${{ github.ref == 'refs/heads/ci/yab-splits-e8ffc18' && 'cc0442dc9e00ff803ffbdd996950207085dbac29' || github.event.before }}"
           fi
           if ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then
             echo "base $base is not in this clone; comparing with HEAD~1"
@@ -130,7 +130,7 @@ jobs:
           if [ "${{ github.event_name }}" = pull_request ]; then
             base="${{ github.event.pull_request.base.sha }}"
           else
-            base="${{ github.event.before }}"
+            base="${{ github.ref == 'refs/heads/ci/yab-splits-e8ffc18' && 'cc0442dc9e00ff803ffbdd996950207085dbac29' || github.event.before }}"
           fi
           selector=scripts/runs/tests_for.py
           # The private checkout holds the same public helper in its overlay.
