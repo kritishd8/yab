@@ -56,6 +56,8 @@ struct RoutineSplitPage: View {
     let tab: Tab
     let sheet: RoutineEditing.Sheet
     var bandHeight: CGFloat
+    @AppStorage(SplitCrossAction.key, store: Store.settings) private var splitCross = SplitCrossAction.remove.rawValue
+    private var splitCrossAction: SplitCrossAction { SplitCrossAction(rawValue: splitCross) ?? .remove }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,9 +73,12 @@ struct RoutineSplitPage: View {
                     Button { browser.minimizePane(tab.id) } label: { Symbol("minus", size: 14) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Minimize split pane")
-                    Button { close() } label: { Symbol("xmark", size: 14) }
+                    Button {
+                        if browser.side(of: tab.id) != .whole { browser.splitCross(tab.id) }
+                        else { close() }
+                    } label: { Symbol("xmark", size: 14) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Close routine")
+                        .accessibilityLabel(browser.side(of: tab.id) != .whole ? splitCrossAction.title : "Close routine")
                 }
             }
             .padding(.horizontal, 12)

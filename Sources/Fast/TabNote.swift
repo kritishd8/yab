@@ -38,13 +38,6 @@ struct NoteSlashState: Equatable {
     var selected: Int
 }
 
-struct NoteVersion: Codable, Identifiable {
-    var id = UUID()
-    var date = Date()
-    var content: String
-    @MainActor var excerpt: String { TabNote(text: content).text.trimmingCharacters(in: .whitespacesAndNewlines) }
-}
-
 struct NoteDestination: Equatable {
     let id: UUID
     let title: String
@@ -66,13 +59,11 @@ enum NotePage {
 final class TabNote {
     private static let richPrefix = "yab-rtf-v1:"
     private static let documentPrefix = "yab-doc-v1:"
-    private static let historyPrefix = "yab-note-v2:"
-    private struct Stored: Codable {
+    // Read the current content of notes saved with the former history format.
+    private static let legacyPrefix = "yab-note-v2:"
+    private struct LegacyStored: Decodable {
         var content: String
-        var versions: [NoteVersion]
     }
-    private(set) var versions: [NoteVersion] = []
-    @ObservationIgnored private var versionTask: Task<Void, Never>?
     @ObservationIgnored var richData: Data?
     @ObservationIgnored var document: String?
     @ObservationIgnored var html: String?
@@ -80,7 +71,6 @@ final class TabNote {
     var activeFormats: Set<String> = []
     var slashMenu: NoteSlashState?
     var incomingClip: NoteClip?
-    var historyPresented = false
     var text: String {
         didSet { if text != oldValue { edited?() } }
     }
@@ -89,11 +79,10 @@ final class TabNote {
 
     init(text: String = "") {
         var text = text
-        if text.hasPrefix(Self.historyPrefix),
-           let data = Data(base64Encoded: String(text.dropFirst(Self.historyPrefix.count))),
-           let stored = try? JSONDecoder().decode(Stored.self, from: data) {
+        if text.hasPrefix(Self.legacyPrefix),
+           let data = Data(base64Encoded: String(text.dropFirst(Self.legacyPrefix.count))),
+           let stored = try? JSONDecoder().decode(LegacyStored.self, from: data) {
             text = stored.content
-            versions = stored.versions
         }
         if text.hasPrefix(Self.documentPrefix),
            let data = Data(base64Encoded: String(text.dropFirst(Self.documentPrefix.count))),
@@ -112,13 +101,6 @@ final class TabNote {
     }
 
     var saved: String {
-        let content = savedContent
-        guard !versions.isEmpty,
-              let data = try? JSONEncoder().encode(Stored(content: content, versions: versions)) else { return content }
-        return Self.historyPrefix + data.base64EncodedString()
-    }
-
-    private var savedContent: String {
         if let document { return Self.documentPrefix + Data(document.utf8).base64EncodedString() }
         return richData.map { Self.richPrefix + $0.base64EncodedString() } ?? text
     }
@@ -142,12 +124,10 @@ final class TabNote {
     }
 
     func changed(document: String, plain: String, html: String) {
-        if versions.isEmpty || plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { checkpoint() }
         self.document = document
         self.html = html
         richData = nil
         if text != plain { text = plain } else { edited?() }
-        scheduleVersion()
     }
 
     var name: String? {
@@ -158,64 +138,6 @@ final class TabNote {
 
     var title: String {
         name.map { String($0.prefix(60)) } ?? "New Note"
-    }
-
-    private func checkpoint() {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let hasBlocks = document.flatMap { $0.data(using: .utf8) }
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-            .map(Self.hasContent) ?? false
-        guard hasText || hasBlocks else { return }
-        let content = savedContent
-        guard versions.first?.content != content else { return }
-        versions.insert(NoteVersion(content: content), at: 0)
-        if versions.count > 30 { versions.removeLast(versions.count - 30) }
-    }
-
-    private static func hasContent(_ node: [String: Any]) -> Bool {
-        if let type = node["type"] as? String,
-           ["linkPreview", "horizontalRule", "image", "table"].contains(type) { return true }
-        return (node["content"] as? [[String: Any]] ?? []).contains(where: hasContent)
-    }
-
-    private func scheduleVersion() {
-        versionTask?.cancel()
-        versionTask = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-            guard let self else { return }
-            self.checkpoint()
-            self.edited?()
-        }
-    }
-
-    func prepareHistory() {
-        versionTask?.cancel()
-        checkpoint()
-        edited?()
-    }
-
-    func restore(_ version: NoteVersion) {
-        versionTask?.cancel()
-        checkpoint()
-        let restored = TabNote(text: version.content)
-        document = restored.document
-        richData = restored.richData
-        html = restored.html
-        text = restored.text
-        checkpoint()
-        editor?.replace(with: initialContent)
-        edited?()
-    }
-
-    func replaceMarkdown(_ markdown: String) {
-        checkpoint()
-        document = nil
-        richData = nil
-        html = nil
-        text = markdown
-        editor?.replace(with: initialContent)
-        scheduleVersion()
-        edited?()
     }
 
     func append(_ clip: NoteClip, scroll: Bool = false) {
@@ -238,10 +160,34 @@ final class TabNote {
                                            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
                 self.richData = data
                 text = result.string
-                scheduleVersion()
             }
             return
         }
+        appendBlocks(clip.blocks)
+    }
+
+    /// Append plain paragraphs without replacing the note's existing formatting.
+    func appendText(_ addition: String) {
+        if let richData,
+           let existing = try? NSAttributedString(data: richData, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            let result = NSMutableAttributedString(attributedString: existing)
+            result.append(NSAttributedString(string: "\n" + addition))
+            if let data = try? result.data(from: NSRange(location: 0, length: result.length),
+                                           documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+                self.richData = data
+                text = result.string
+            }
+            return
+        }
+        let blocks: [[String: Any]] = addition.components(separatedBy: .newlines).map { line in
+            var block: [String: Any] = ["type": "paragraph"]
+            if !line.isEmpty { block["content"] = [["type": "text", "text": line]] }
+            return block
+        }
+        appendBlocks(blocks)
+    }
+
+    private func appendBlocks(_ blocks: [[String: Any]]) {
         var doc: [String: Any]
         if let document, let data = document.data(using: .utf8),
            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -255,7 +201,7 @@ final class TabNote {
             if text.isEmpty { content = [] }
             doc = ["type": "doc", "content": content]
         }
-        doc["content"] = (doc["content"] as? [[String: Any]] ?? []) + clip.blocks
+        doc["content"] = (doc["content"] as? [[String: Any]] ?? []) + blocks
         guard let data = try? JSONSerialization.data(withJSONObject: doc),
               let json = String(data: data, encoding: .utf8) else { return }
         changed(document: json, plain: Self.plainText(doc), html: "")
@@ -264,12 +210,6 @@ final class TabNote {
 
 
 extension Browser {
-    func showNoteHistory() {
-        guard let note = active?.note else { return }
-        note.prepareHistory()
-        note.historyPresented = true
-    }
-
     func noteDestinations(for source: Tab) -> [NoteDestination] {
         guard windowPurpose == .normal || windowPurpose == .privateOnly else { return [] }
         return tabs.compactMap { tab in

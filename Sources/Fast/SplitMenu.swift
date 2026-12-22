@@ -20,6 +20,7 @@ struct SplitMenu: View {
                 .disabled(!browser.canPinPair(pair))
         }
         Button("Separate All Tabs", mark: "yab.split.slash") { separate() }
+        Button("Rename Split…", mark: "pencil") { browser.beginSplitEdit(pair) }
         Divider()
         Button("Tab Options") {}.disabled(true)
         ForEach(halves, id: \.id) { half in

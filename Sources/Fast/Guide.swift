@@ -63,8 +63,15 @@ enum Guide {
     Read a specific note with native_context's tab target for its full text and document. Use
     notes.create with Markdown for notes the user asks to capture, or when a persistent note is a
     natural deliverable of their task. Its optional beside tab id opens the note in a split.
-    Use split.open to put two open tabs side by side and split.close to separate them without
-    closing either tab. Only make splits when useful to the task or requested. notes.replace
+    Use notes.append to add plain text without replacing formatting, and notes.capture to quote
+    a web tab or save a link with its source to a named note. Use split.open or split.add to
+    arrange tabs, split.park and split.restore for the shelf, split.rename for group names,
+    split.reorder for pane order and split.resize for two-pane widths,
+    and split.close to separate without closing tabs. Read split members and parked IDs from
+    native_context's tab details. Read routines with native_context section routines; use
+    routines.create, routines.update, routines.set_enabled or routines.run when requested.
+    Routine changes and runs require user confirmation. Only make splits when useful to the task
+    or requested. notes.replace
     replaces the entire note, so read it first and preserve existing content and formatting;
     prefer creating a new note when an existing note should stay intact.
     Small Window and Air Traffic Control: settings.set.small-links turns small windows for links from
@@ -143,12 +150,12 @@ enum Guide {
         return productOverview + "\n\nSettings catalog (some rows appear only when enabled):\n"
             + pages.joined(separator: "\n") + "\n\nCommands:\n" + commands.joined(separator: "; ")
             + "\n\nNative actions: " + NativeActions.descriptors.compactMap { $0["id"] as? String }.joined(separator: "; ")
-            + "\nNotes are tabs. Read their content using native_context with a tab target. Use notes.create with Markdown when the user wants a note or a persistent note is a natural deliverable. Pass beside to pair it with a tab. Use split.open and split.close when a side by side view helps the requested task. Read existing notes before notes.replace; it replaces all content. Consult native_actions for schemas."
+            + "\nNotes are tabs. Read their content using native_context with a tab target. Use notes.create with Markdown and optional beside; notes.append preserves formatting, notes.capture adds a sourced quote or link, and notes.replace replaces all content. Split actions include open, add, park, restore, rename and close. Read routines with native_context section routines; routine changes require confirmation. Consult native_actions for schemas."
     }
 
     /// Goes up when what the skill file says changes, so an older one on
     /// disk can be told to set up again.
-    static let skillVersion = 4
+    static let skillVersion = 5
 
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"

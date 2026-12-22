@@ -548,6 +548,9 @@ final class ColumnHand: NSObject {
     private func attempt(_ event: NSEvent) -> Bool {
         // A row being renamed keeps its own presses, to place the caret.
         guard let browser, event.type == .leftMouseDown else { return false }
+        if let id = browser.editingSplit,
+           case .pair(let first, _) = page.item(at: page.convert(event.locationInWindow, from: nil))?.kind,
+           first.id == id { return false }
         if browser.editingTab != nil, let cell = page.cellAt(event), cell.kind == .tab, cell.current?.editing == true { return false }
         return page.item(at: page.convert(event.locationInWindow, from: nil)) != nil
     }

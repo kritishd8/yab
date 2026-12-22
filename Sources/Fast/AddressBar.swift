@@ -75,6 +75,8 @@ struct AddressBar: View {
 
     @Environment(\.tone) private var tone
     @State private var hovering = false
+    @AppStorage(SplitCrossAction.key, store: Store.settings) private var splitCross = SplitCrossAction.remove.rawValue
+    private var splitCrossAction: SplitCrossAction { SplitCrossAction(rawValue: splitCross) ?? .remove }
 
     /// A half behind the one in front keeps back, forward, its site and its
     /// cross, as Arc's does; the rest comes up under the pointer, in the
@@ -132,7 +134,7 @@ struct AddressBar: View {
             if width >= 300 {
                 Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
                     .bandControl()
-                if let leave { Door(icon: "xmark", help: "Leave Split View", act: leave).bandControl() }
+                if let leave { Door(icon: "xmark", help: splitCrossAction.title, act: leave).bandControl() }
                 if !browser.splitAddAtTop, browser.stagePair?.visible.last == tab.id {
                     SplitAddDoor(browser: browser, tab: tab, inBand: true).bandControl()
                 }
@@ -144,7 +146,7 @@ struct AddressBar: View {
                     Button("Copy URL") { browser.focus(tab); browser.copyAddress(door: true) }
                     Divider()
                     Button("Minimize") { browser.minimizePane(tab.id) }
-                    Button("Leave Split View") { browser.leaveSplit(tab.id) }
+                    if let leave { Button(splitCrossAction.title, action: leave) }
                 } label: {
                     Symbol("ellipsis", size: 15, weight: .semibold).frame(width: 24, height: 24)
                 }
@@ -273,14 +275,15 @@ struct AddressBar: View {
                 if let leave {
                     Door(icon: "minus", help: "Minimize split pane") { browser.minimizePane(tab.id) }
                         .bandControl()
-                    Door(icon: "xmark", help: "Leave Split View", act: leave)
+                    Door(icon: "xmark", help: splitCrossAction.title, act: leave)
                         .bandControl()
                         // Under the pointer: the half dims and its chip is
                         // outlined, the one that goes back to the list, and
                         // its picture is taken for the way there.
                         .onHover { [browser, tab] on in
-                            browser.splitHint.leave(tab.id, on)
-                            if on { SplitDeck.shared.ready(tab.id, in: browser) }
+                            let leaving = on && splitCrossAction == .remove
+                            browser.splitHint.leave(tab.id, leaving)
+                            if leaving { SplitDeck.shared.ready(tab.id, in: browser) }
                         }
                 }
                 // Add a page, note, or chat from the end of the band.

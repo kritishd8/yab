@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src https://www.youtube-nocookie.com; connect-src 'none';">
 <style>
-:root { color-scheme: dark; --ink: #ecece9; --muted: #a8aaa5; --line: #ffffff30; --hover: #ffffff16; --panel: #303832; --cell: #ffffff08; --accent: #72c9a9; }
+:root { color-scheme: dark; --ink: #ecece9; --muted: #a8aaa5; --line: #ffffff30; --hover: #ffffff16; --panel: #303832; --cell: #ffffff08; --accent: #72c9a9; --space: #72c9a9; --space-ink: #000; }
 :root[data-theme="light"] { color-scheme: light; --ink: #232623; --muted: #626760; --line: #20282030; --hover: #20282012; --panel: #f0f2ef; --cell: #20282008; --accent: #167856; }
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: transparent; color: var(--ink); }
@@ -14,10 +14,11 @@ body { font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans
 .tiptap { min-height: 0; outline: none; caret-color: var(--ink); }
 .clip-anchor { margin-top: 12px; }
 .clip-preview { padding: 2px 0; }
-.clip-preview blockquote { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+.clip-preview blockquote { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; color: color-mix(in srgb, var(--ink) 68%, transparent); }
 .clip-actions { display: flex; gap: 8px; margin-top: 10px; }
 .clip-actions button { padding: 5px 12px; font-size: 13px; }
-.clip-actions button:first-child { background: var(--ink); color: var(--panel); }
+.clip-actions button:first-child { background: var(--space); color: var(--space-ink); border: 1px solid color-mix(in srgb, var(--space-ink) 15%, transparent); border-radius: 999px; font-weight: 600; }
+.clip-actions button:first-child:hover { background: color-mix(in srgb, var(--space) 90%, var(--space-ink)); }
 .clip-preview.floating { position: fixed; z-index: 10; bottom: 16px; left: 50%; transform: translateX(-50%); width: min(600px, calc(100vw - 32px)); padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0004; }
 .tiptap > :first-child { margin-top: 0; }
 p { margin: 3px 0; }
@@ -35,7 +36,8 @@ input[type="checkbox"] { appearance: none; width: 17px; height: 17px; margin: 0;
 input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
 input[type="checkbox"]:checked::after { content: "✓"; display: block; color: #17382b; font-size: 13px; line-height: 14px; text-align: center; }
 li[data-checked="true"] > div { color: var(--muted); text-decoration: line-through; }
-blockquote { color: var(--ink); border-left: 3px solid var(--muted); padding: 2px 0 2px 15px; margin: 9px 0; }
+blockquote { position: relative; color: var(--ink); padding: 2px 0 2px 15px; margin: 9px 0; }
+blockquote::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 28%, transparent); pointer-events: none; }
 blockquote p { color: inherit; }
 pre { background: var(--cell); border: 1px solid var(--line); border-radius: 7px; padding: 12px 15px; overflow-x: auto; }
 code { font: .88em ui-monospace, SFMono-Regular, monospace; background: var(--cell); border-radius: 4px; padding: 1px 3px; }

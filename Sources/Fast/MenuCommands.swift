@@ -22,7 +22,7 @@ enum MenuCommands {
     /// rest (keys they already have, folder and project chores, developer
     /// odds and ends) waits behind More Commands in the Field.
     static let everyone: Set<Command> = [
-        .newNote, .addToSplit, .splitNewTab, .splitChat, .splitNewNote, .splitRoutine, .sharePage, .back, .forward, .nextTab, .previousTab, .renameTab, .pickAllTabs, .keepTab, .releaseTab,
+        .newNote, .addToSplit, .splitNewTab, .splitChat, .splitNewNote, .splitRoutine, .sharePage, .back, .forward, .nextTab, .previousTab, .renameTab, .renameSplit, .pickAllTabs, .keepTab, .releaseTab,
         .sleepTabs, .muteTab, .unmuteTab, .editPinnedURL, .clearToday, .tidyTabs,
         .moveTabToWindow, .smallWindow, .reopenWindow, .fullScreen, .exitFullScreen, .undoBrowserAction,
         .newSpace, .switchSpace, .moveToSpace, .renameSpace, .deleteSpace,
@@ -95,6 +95,10 @@ enum MenuCommands {
         add(.renameTab, "Rename Tab…", ["rename current tab", "rename tab"], symbol: "pencil", key: .rename,
             opens: true, when: { page($0) && $0.active?.pin == nil }) {
             if let tab = $0.active { $0.beginTabEdit(tab) }
+        }
+        add(.renameSplit, "Rename Split…", ["rename split view"], symbol: "pencil", opens: true,
+            when: { $0.pair(of: $0.activeID) != nil }) {
+            if let pair = $0.pair(of: $0.activeID) { $0.beginSplitEdit(pair) }
         }
         add(.pickAllTabs, "Select All Tabs", ["pick all tabs"], symbol: "yab.tabs.check", key: .pickAll,
             when: { $0.tabs.count > 1 }) { $0.pickAll() }

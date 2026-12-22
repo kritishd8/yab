@@ -302,6 +302,28 @@ final class NativeControl {
 
     private static func zoomResource(_ host: String) -> String { "site-zoom:" + NativeValue.string(host).fingerprint }
 
+    private func routine(_ id: String) throws -> Routine {
+        guard let routine = Routines.shared.all.first(where: { $0.id == id }) else {
+            throw NativeFailure("not_found", "No such routine")
+        }
+        return routine
+    }
+
+    private func routineState(_ routine: Routine) -> NativeValue {
+        .object(["id": .string(routine.id), "name": .string(routine.name),
+                 "title": routine.title.map(NativeValue.string) ?? .null,
+                 "when": .string(routine.when), "prompt": .string(routine.prompt),
+                 "enabled": .bool(routine.off != true), "session": routine.session.map(NativeValue.string) ?? .null])
+    }
+
+    private func splitState(_ pair: Pair?) -> NativeValue {
+        guard let pair else { return .null }
+        return .object(["first": .string(pair.first.uuidString), "name": pair.name.map(NativeValue.string) ?? .null,
+                        "share": .number(Double(pair.share)),
+                        "members": .array(pair.members.map { .string($0.uuidString) }),
+                        "parked": .array(pair.resting.map { .string($0.uuidString) })])
+    }
+
     private func zoomState(_ tab: Tab) throws -> (String, NativeValue) {
         guard let url = tab.address, ["http", "https"].contains(url.scheme ?? ""), let host = url.host() else {
             throw NativeFailure("invalid_arguments", "Zoom needs a website")
@@ -382,17 +404,18 @@ final class NativeControl {
         switch action {
         case "notes.create":
             return ("note-list:" + windowID(browser), .array(browser.tabs.filter { !$0.shy && $0.note != nil }.map { .string($0.id.uuidString) }))
-        case "notes.replace":
+        case "notes.replace", "notes.append", "notes.capture":
             let tab = try tab(target, browser: browser)
             guard let note = tab.note else { throw NativeFailure("invalid_arguments", "This tab is not a note") }
             return ("note:" + tab.id.uuidString, .string(note.saved))
-        case "split.open", "split.close":
+        case "split.open", "split.add", "split.close", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize":
             let tab = try tab(target, browser: browser)
             let pair = browser.pair(of: tab.id)
-            return ("split:" + tab.id.uuidString, .object([
-                "first": pair.map { .string($0.first.uuidString) } ?? .null,
-                "second": pair.map { .string($0.second.uuidString) } ?? .null
-            ]))
+            return ("split:" + tab.id.uuidString, splitState(pair))
+        case "routines.create":
+            return ("routines", .array(Routines.shared.all.map { .string($0.id) }))
+        case "routines.update", "routines.set_enabled", "routines.run":
+            return ("routine:" + target, routineState(try routine(target)))
         case "settings.open": return ("settings-page", .object(["visible": .bool(SettingsWindow.shared.window?.isVisible == true), "page": .string(SettingsWindow.shared.page.rawValue)]))
         case "space.create": return ("spaces", .object(["enabled": .bool(browser.prefs.usesSpaces), "spaces": .array(browser.spaces.map { versionedSpaceState($0, browser: browser) }), "layout": .string(changes.version("layout:" + windowID(browser), .null))]))
         case "space.switch": return ("active-space", .string(browser.spaceID.uuidString))
@@ -482,10 +505,16 @@ final class NativeControl {
                     // When the user last looked at it: "close what I haven't used in a week".
                     "lastUsed": tab.touched.ISO8601Format(),
                     "duplicateOf": Self.sameAddress(tab).flatMap { firstAt[$0] }.flatMap { $0 == tab.id ? nil : $0.uuidString } ?? ""]
+            if let pair = browser.pair(of: tab.id) {
+                info["split"] = ["name": pair.name ?? "", "members": pair.members.map(\.uuidString),
+                                 "parked": pair.resting.map(\.uuidString)] as [String: Any]
+            }
             if let note = tab.note {
                 info["kind"] = "note"
+                info["noteName"] = note.name ?? ""
                 info["noteVersion"] = changes.version("note:" + tab.id.uuidString, .string(note.saved))
-            } else { info["kind"] = "page" }
+            } else if tab.routineSheet != nil { info["kind"] = "routine" }
+            else { info["kind"] = "page" }
             return info
         }
         let shared = browser.sharedPins ?? []
@@ -518,6 +547,14 @@ final class NativeControl {
                                   "operations": changes.receipts.filter { $0.session == session.id }.suffix(12).map { ["id": $0.id, "action": $0.action, "status": $0.status] }]
         if let active = browser.active, !active.shy { out["activeTab"] = metadata(active) }
         out["activeSpaceId"] = browser.spaceID.uuidString
+        if section == "routines" || !query.isEmpty {
+            out["routines"] = Routines.shared.all.filter {
+                query.isEmpty || ($0.name + " " + $0.id).lowercased().contains(query)
+            }.prefix(100).map { routine -> [String: Any] in
+                ["id": routine.id, "name": routine.name, "when": routine.when,
+                 "enabled": routine.off != true, "resourceVersion": changes.version("routine:" + routine.id, routineState(routine))]
+            }
+        }
         out["coverage"] = ["privateTabsExcluded": true, "parkedTabsIncluded": false, "parkedSharedPinsIncluded": true,
                            "visibleTabCount": browser.tabs.filter { !$0.shy }.count]
         out["pinsInEverySpace"] = browser.pinsShared
@@ -592,6 +629,10 @@ final class NativeControl {
                                    "resourceVersion": changes.version("note:" + tab.id.uuidString, .string(note.saved)),
                                    "document": note.document ?? ""] as [String: Any]
                 }
+                if let pair = browser.pair(of: tab.id) { out["split"] = splitState(pair).any }
+            case "routine":
+                let routine = try routine(id)
+                resource = "routine:" + routine.id; value = routineState(routine)
             case "liveFolder": let nest = try liveNest(id, browser: browser); resource = "live:" + nest.id.uuidString; value = liveState(nest)
             case "folder": _ = try folder(id, browser: browser); resource = "layout:" + windowID(browser); value = folderLayout(browser)
             default: throw NativeFailure("invalid_arguments", "Read a specific tab, space, folder or live folder by its kind and id")
@@ -664,6 +705,8 @@ final class NativeControl {
                 if let made = liveMade.removeValue(forKey: receipt.id) { result["folderId"] = made.uuidString }
                 if action == "notes.create", case .array(let old) = before, case .array(let new) = after,
                    let created = new.first(where: { !old.contains($0) }) { result["tabId"] = created.any }
+                if action == "routines.create", case .array(let old) = before, case .array(let new) = after,
+                   let created = new.first(where: { !old.contains($0) }) { result["routineId"] = created.any }
                 if action == "live.update" { result["message"] = "The folder is reading its site now; read native_context's liveFolders for the outcome." }
                 if action == "tabs.close", let closing = closings[receipt.id] {
                     result["closed"] = closing.closed.count
@@ -734,11 +777,14 @@ final class NativeControl {
     private func needsConfirmation(_ action: String, target: String, arguments: [String: NativeValue], browser: Browser, session: Agents.Session) throws -> Bool {
         try ensureIdle(action, target: target, arguments: arguments, browser: browser)
         if ["space.delete", "mail.disconnect", "mail.connect", "mail.reconnect"].contains(action) { return true }
-        if action == "notes.replace" {
+        if ["notes.replace", "notes.append", "notes.capture"].contains(action) {
             let tab = try tab(target, browser: browser)
             return tab.agent != session.id && !tab.allowed.contains(session.id)
         }
-        if ["split.open", "split.close"].contains(action) { return browser.prefs.agentsAsking == .ask }
+        if action.hasPrefix("routines.") { return true }
+        if ["split.open", "split.add", "split.close", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize"].contains(action) {
+            return browser.prefs.agentsAsking == .ask
+        }
         if action == "mail.set_read_statuses" { return boolean(arguments["value"]) == true }
         if action == "tabs.move" {
             let destination = try space(target, browser: browser)
@@ -765,9 +811,9 @@ final class NativeControl {
             tabs = try strings(arguments["tabs"]).map { try tab($0, browser: browser) }
         } else if action == "folder.ungroup" {
             tabs = try browser.tabs(in: folder(target, browser: browser))
-        } else if action == "split.open" {
+        } else if ["split.open", "split.add"].contains(action) {
             tabs = [try tab(target, browser: browser), try tab(string(arguments["other"]) ?? "", browser: browser)]
-        } else if ["tabs.pin", "tabs.rename", "site.set_zoom", "notes.replace", "split.close"].contains(action) {
+        } else if ["tabs.pin", "tabs.rename", "site.set_zoom", "notes.replace", "notes.append", "notes.capture", "split.close", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize"].contains(action) {
             tabs = [try tab(target, browser: browser)]
         } else if action == "space.delete" {
             let id = try space(target, browser: browser).id
@@ -802,6 +848,10 @@ final class NativeControl {
         case "folder.ungroup": return "Ungroup folder"
         case "tabs.pin": return boolean(arguments["value"]) == true ? "Pin tab" : "Unpin tab"
         case "tabs.rename": return "Rename tab"
+        case "routines.create": return "Create routine"
+        case "routines.update": return "Edit routine"
+        case "routines.set_enabled": return "Change routine schedule"
+        case "routines.run": return "Run routine"
         case "site.set_zoom": return "Set site zoom"
         case "live.add": return "Add live folder"
         case "live.follow_repo": return "Follow repository"
@@ -812,6 +862,14 @@ final class NativeControl {
     }
 
     private func confirmationDetail(_ action: String, target: String, arguments: [String: NativeValue], browser: Browser) -> String {
+        if action == "routines.create" {
+            return "Create a routine on \(string(arguments["when"]) ?? ""): \(string(arguments["prompt"]) ?? ""). It will run on its schedule."
+        }
+        if action.hasPrefix("routines."), let routine = try? routine(target) {
+            if action == "routines.run" { return "Run “\(routine.name)” now: \(routine.prompt)" }
+            if action == "routines.set_enabled" { return "\(boolean(arguments["value"]) == true ? "Enable" : "Pause") “\(routine.name)”." }
+            return "Edit “\(routine.name)”. Schedule: \(string(arguments["when"]) ?? routine.when). Task: \(string(arguments["prompt"]) ?? routine.prompt)"
+        }
         if action == "mail.disconnect" { return "Disconnect \(target), request revocation of Yab's Google access and remove its local mail and draft files. Calendar may also require sign-in again. Mail at Gmail stays." }
         if action == "mail.connect" || action == "mail.reconnect" {
             return "Connect \(string(arguments["email"]) ?? (target == "app" ? "a Gmail account" : target)). Choose the account and grant access yourself in the sign-in window."
@@ -930,7 +988,7 @@ final class NativeControl {
             if let id = string(arguments["beside"]) {
                 let page = try tab(id, browser: browser)
                 guard browser.tabs.contains(where: { $0 === page }), browser.canHost(page),
-                      browser.splitFits, browser.pair(of: page.id) == nil else {
+                      browser.splitFits else {
                     throw NativeFailure("conflict", "The target tab cannot host another split")
                 }
                 beside = page
@@ -942,11 +1000,41 @@ final class NativeControl {
             else if beside != nil { throw NativeFailure("verification_failed", "The note was created but could not be split") }
         case "notes.replace":
             let tab = try tab(target, browser: browser)
-            guard let note = tab.note, browser.tabs.contains(where: { $0 === tab }),
+            guard tab.note != nil, browser.tabs.contains(where: { $0 === tab }),
                   let markdown = string(arguments["markdown"]) else {
                 throw NativeFailure("invalid_arguments", "Choose a note in the current space")
             }
-            note.replaceMarkdown(markdown)
+            browser.installNote(TabNote(text: markdown), on: tab)
+            browser.rememberSession()
+        case "notes.append":
+            let tab = try tab(target, browser: browser)
+            guard browser.tabs.contains(where: { $0 === tab }), let original = tab.note,
+                  let text = string(arguments["text"]), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NativeFailure("invalid_arguments", "Choose a note and nonempty text")
+            }
+            let updated = TabNote(text: original.saved)
+            updated.appendText(text)
+            browser.installNote(updated, on: tab)
+            browser.rememberSession()
+        case "notes.capture":
+            let destination = try tab(target, browser: browser)
+            let source = try tab(string(arguments["source"]) ?? "", browser: browser)
+            guard !browser.privateBrowsing, !source.shy, !source.bench, !source.hasNativePage,
+                  browser.tabs.contains(where: { $0 === destination }), destination.note?.name != nil,
+                  let original = destination.note, let address = source.address,
+                  ["http", "https"].contains(address.scheme?.lowercased() ?? ""),
+                  let text = string(arguments["text"])?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                throw NativeFailure("invalid_arguments", "Choose a named note and a web source in this space")
+            }
+            let link = boolean(arguments["link"]) == true
+            if link {
+                guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {
+                    throw NativeFailure("invalid_arguments", "A link capture needs an HTTP or HTTPS URL")
+                }
+            }
+            let updated = TabNote(text: original.saved)
+            updated.append(NoteClip(text: text, url: link ? text : address.absoluteString, title: link ? text : source.title))
+            browser.installNote(updated, on: destination)
             browser.rememberSession()
         case "split.open":
             let page = try tab(target, browser: browser)
@@ -959,12 +1047,85 @@ final class NativeControl {
             guard browser.pair(of: page.id)?.contains(other.id) == true else {
                 throw NativeFailure("verification_failed", "The tabs were not split")
             }
+        case "split.add":
+            let page = try tab(target, browser: browser)
+            let other = try tab(string(arguments["other"]) ?? "", browser: browser)
+            guard browser.pair(of: page.id) != nil, !page.shy, !other.shy,
+                  !Browser.stays(other), browser.canCarry(other, beside: page) else {
+                throw NativeFailure("conflict", "Choose an existing split and an available standalone tab")
+            }
+            browser.split(other, with: page)
+            guard browser.pair(of: page.id)?.contains(other.id) == true else {
+                throw NativeFailure("verification_failed", "The tab was not added to the split")
+            }
         case "split.close":
             let page = try tab(target, browser: browser)
             guard browser.tabs.contains(where: { $0 === page }), browser.pair(of: page.id) != nil else {
                 throw NativeFailure("conflict", "This tab is not in a split in the current space")
             }
             browser.leaveSplit(page.id)
+        case "split.park", "split.restore":
+            let page = try tab(target, browser: browser)
+            guard browser.tabs.contains(where: { $0 === page }),
+                  browser.setPaneParked(page.id, parked: action == "split.park") else {
+                throw NativeFailure("conflict", "The pane cannot be moved to that state")
+            }
+        case "split.reorder":
+            let page = try tab(target, browser: browser)
+            let order = try strings(arguments["tabs"]).map { try tab($0, browser: browser).id }
+            guard browser.reorderSplit(containing: page.id, order: order) else {
+                throw NativeFailure("invalid_arguments", "Provide every pane in the split exactly once")
+            }
+        case "split.resize":
+            let page = try tab(target, browser: browser)
+            guard case .number(let share) = arguments["share"],
+                  browser.resizeSplit(containing: page.id, share: CGFloat(share)) else {
+                throw NativeFailure("invalid_arguments", "Choose a two-pane split and a share from 0.25 to 0.75")
+            }
+        case "split.rename":
+            let page = try tab(target, browser: browser)
+            guard let name = string(arguments["name"]), browser.renameSplit(containing: page.id, to: name) else {
+                throw NativeFailure("conflict", "Choose a tab in a split")
+            }
+        case "routines.create":
+            guard !browser.privateBrowsing else { throw NativeFailure("invalid_arguments", "Create routines in a regular window") }
+            let when = try nonempty(arguments["when"]), prompt = try nonempty(arguments["prompt"])
+            let name = string(arguments["name"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var routine = Routine(id: Routines.newID(when + prompt), when: when, prompt: prompt, last: nil,
+                                  title: name?.isEmpty == false ? name : nil)
+            if let id = string(arguments["beside"]) {
+                let page = try tab(id, browser: browser)
+                guard browser.tabs.contains(where: { $0 === page }), !page.shy, !page.hasNativePage,
+                      let url = page.address, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                    throw NativeFailure("invalid_arguments", "Choose a web tab for the routine")
+                }
+                routine.tabs = [url.absoluteString]
+            }
+            switch Routines.shared.put(routine) {
+            case .success: break
+            case .failure(let error): throw NativeFailure("invalid_arguments", error.said)
+            }
+        case "routines.update":
+            var routine = try routine(target)
+            if let name = string(arguments["name"]) {
+                let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                routine.title = clean.isEmpty ? nil : clean
+            }
+            if let when = string(arguments["when"]) { routine.when = when }
+            if let prompt = string(arguments["prompt"]) { routine.prompt = prompt }
+            switch Routines.shared.put(routine) {
+            case .success: break
+            case .failure(let error): throw NativeFailure("invalid_arguments", error.said)
+            }
+        case "routines.set_enabled":
+            let routine = try routine(target)
+            guard let enabled = boolean(arguments["value"]) else { throw NativeFailure("invalid_arguments", "Choose true or false") }
+            Routines.shared.turn(routine.id, on: enabled)
+        case "routines.run":
+            let routine = try routine(target)
+            guard Routines.shared.run(routine) != nil else {
+                throw NativeFailure("failed", Routines.shared.lastProblem ?? "This routine could not run")
+            }
         case "settings.open":
             guard let raw = string(arguments["page"]), let page = SettingsPage(rawValue: raw) else { throw NativeFailure("invalid_arguments", "Choose a Settings page") }
             SettingsWindow.shared.show(page, for: browser)
@@ -1395,12 +1556,44 @@ final class NativeControl {
                       try NativeValue.read(Store.settings.object(forKey: "zoom." + host) ?? NSNull()) == before["saved"] else {
                     throw NativeFailure("verification_failed", "The previous site zoom could not be restored")
                 }
-            case "notes.replace":
+            case "notes.replace", "notes.append", "notes.capture":
                 guard case .string(let saved) = receipt.before else { throw NativeFailure("failed", "The previous note is unavailable") }
                 let tab = try tab(receipt.target, browser: browser)
                 guard tab.note != nil else { throw NativeFailure("conflict", "This tab is no longer a note") }
                 browser.installNote(TabNote(text: saved), on: tab)
                 browser.rememberSession()
+            case "split.reorder":
+                guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous split is unavailable") }
+                let page = try tab(receipt.target, browser: browser)
+                let order = try strings(state["members"]).map { try tab($0, browser: browser).id }
+                guard browser.reorderSplit(containing: page.id, order: order) else {
+                    throw NativeFailure("conflict", "This split has changed")
+                }
+            case "split.resize":
+                guard case .object(let state) = receipt.before, case .number(let share) = state["share"] else {
+                    throw NativeFailure("failed", "The previous split size is unavailable")
+                }
+                let page = try tab(receipt.target, browser: browser)
+                guard browser.resizeSplit(containing: page.id, share: CGFloat(share)) else {
+                    throw NativeFailure("conflict", "This split cannot be resized")
+                }
+            case "split.rename":
+                guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous split is unavailable") }
+                let tab = try tab(receipt.target, browser: browser)
+                guard browser.renameSplit(containing: tab.id, to: string(state["name"])) else {
+                    throw NativeFailure("conflict", "This split no longer exists")
+                }
+            case "routines.update", "routines.set_enabled":
+                guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous routine is unavailable") }
+                var restored = try routine(receipt.target)
+                restored.title = string(state["title"])
+                restored.when = string(state["when"]) ?? restored.when
+                restored.prompt = string(state["prompt"]) ?? restored.prompt
+                restored.off = boolean(state["enabled"]) == true ? nil : true
+                switch Routines.shared.put(restored) {
+                case .success: break
+                case .failure(let error): throw NativeFailure("failed", error.said)
+                }
             case "tabs.rename":
                 guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous tab state is unavailable") }
                 let tab = try tab(receipt.target, browser: browser)

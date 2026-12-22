@@ -3488,12 +3488,17 @@ struct PairRow: View {
         GeometryReader { _ in
             HStack(spacing: 8) {
                 SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, expanded: on)
-                Text(splitTitle(visibleTabs))
-                    .font(.system(size: titleSize))
-                    .foregroundStyle(on || pointed ? Palette.ink : Palette.strong(on: tone).opacity(0.88))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if browser.editingSplit == first.id {
+                    TabAddressField(browser: browser, tab: first.id)
+                        .frame(height: titleSize + 4)
+                } else {
+                    Text(group.map { browser.splitTitle($0) } ?? splitTitle(visibleTabs))
+                        .font(.system(size: titleSize))
+                        .foregroundStyle(on || pointed ? Palette.ink : Palette.strong(on: tone).opacity(0.88))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if pointed {
                     TabEnd(browser: browser, tab: visible, live: on, hovering: true, editing: false,
                            tint: Palette.ink, speaker: false, close: { browser.shut(members) },
@@ -3508,7 +3513,8 @@ struct PairRow: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 browser.glance.drop()
-                browser.select(visibleTabs.first(where: { $0.id == browser.activeID }) ?? visible)
+                if let group { browser.tapSplit(group) }
+                else { browser.select(visibleTabs.first(where: { $0.id == browser.activeID }) ?? visible) }
             }
         }
         .frame(height: SideBar.row)
