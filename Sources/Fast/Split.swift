@@ -70,6 +70,22 @@ struct Pair: Equatable, Codable {
         let total = weights.reduce(0, +)
         return total > 0 ? weights.map { $0 / total } : weights
     }
+    /// Save divider proportions without changing the weight of parked panes
+    /// relative to the visible group.
+    mutating func setVisibleSizes(_ fractions: [CGFloat]) {
+        let panes = visible
+        guard fractions.count == panes.count, !panes.isEmpty,
+              fractions.allSatisfy({ $0.isFinite && $0 > 0 }) else { return }
+        var weights = sizes ?? [:]
+        let total = panes.reduce(CGFloat(0)) { sum, id in
+            let weight = weights[id] ?? 1
+            return sum + (weight.isFinite && weight > 0 ? weight : 1)
+        }
+        let fractionTotal = fractions.reduce(0, +)
+        for (id, fraction) in zip(panes, fractions) { weights[id] = total * fraction / fractionTotal }
+        sizes = weights
+        syncTwoShare()
+    }
     func contains(_ id: Tab.ID?) -> Bool { id.map { members.contains($0) } ?? false }
     func other(than id: Tab.ID) -> Tab.ID { members.first { $0 != id && !resting.contains($0) } ?? (id == first ? second : first) }
 
@@ -1659,9 +1675,7 @@ extension Browser {
         if let sizes, sizes.count == panes.count, sizes.allSatisfy({ $0.isFinite && $0 > 0 }),
            let pair = stagePair, pair.visible == panes,
            let index = pairs.firstIndex(where: { $0.first == pair.first && $0.second == pair.second }) {
-            var weights = pairs[index].sizes ?? [:]
-            for (id, size) in zip(panes, sizes) { weights[id] = size * CGFloat(panes.count) }
-            pairs[index].sizes = weights
+            pairs[index].setVisibleSizes(sizes)
             stagePair = pairs[index]
             rememberSplit()
         }

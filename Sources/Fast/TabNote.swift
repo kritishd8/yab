@@ -76,6 +76,8 @@ final class TabNote {
     }
 
     @ObservationIgnored var edited: (() -> Void)?
+    /// The last version received from or published to the shared row.
+    @ObservationIgnored var sharedVersion = ""
 
     init(text: String = "") {
         var text = text
@@ -98,6 +100,18 @@ final class TabNote {
         } else {
             self.text = text
         }
+        sharedVersion = saved
+    }
+
+    /// A shared row may change its other fields while this editor has
+    /// unsaved work. Only replace a note that has not changed locally.
+    func shouldTakeShared(_ incoming: String) -> Bool {
+        let local = saved
+        if incoming == local {
+            sharedVersion = incoming
+            return false
+        }
+        return local == sharedVersion && incoming != sharedVersion
     }
 
     var saved: String {

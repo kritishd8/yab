@@ -5,6 +5,31 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SplitReviewTests {
+    @Test func resizingKeepsParkedPaneWeight() {
+        let ids = (0..<4).map { _ in UUID() }
+        var pair = Pair(first: ids[0], second: ids[1], minimized: ids[0], more: [ids[2], ids[3]],
+                        sizes: [ids[0]: 1.5, ids[1]: 0.5, ids[2]: 1, ids[3]: 1])
+        pair.setVisibleSizes([0.3, 0.3, 0.4])
+        #expect(pair.sizes?[ids[0]] == 1.5)
+        let visibleTotal = ids.dropFirst().reduce(CGFloat(0)) { $0 + (pair.sizes?[$1] ?? 0) }
+        #expect(abs(visibleTotal - 2.5) < 0.0001)
+        pair.unpark(ids[0])
+        #expect(abs((pair.visibleSizes.first ?? 0) - 0.375) < 0.0001)
+    }
+
+    @Test func toolbarWidthUsesEachPaneAndLiveDrag() {
+        withBrowser { browser in
+            let ids = (0..<3).map { _ in UUID() }
+            browser.splitBook.place = CGRect(x: 0, y: 0, width: 1500, height: 900)
+            browser.stagePair = Pair(first: ids[0], second: ids[1], more: [ids[2]],
+                                     sizes: [ids[0]: 160, ids[1]: 600, ids[2]: 724])
+            #expect(abs(browser.splitBandWidth(ids[0]) - 160) < 0.01)
+            #expect(browser.compactSplitBand(ids[0]))
+            #expect(!browser.compactSplitBand(ids[1]))
+            browser.splitDrag.many = [0.4, 0.3, 0.3]
+            #expect(!browser.compactSplitBand(ids[0]))
+        }
+    }
     @Test func remappingPreservesAllSplitFields() throws {
         let pair = Session.Pair(first: 0, second: 1, share: 0.4, minimized: 2,
                                 more: [2, 3], parked: [3], name: "Research", sizes: [0: 1, 1: 2, 2: 3, 3: 4])
@@ -71,6 +96,27 @@ struct SplitReviewTests {
             let note = tab.note
             browser.takeKept(changed, into: tab, nests: &nests)
             #expect(tab.note === note)
+        }
+    }
+
+    @Test func unrelatedSharedChangesDoNotEraseLocalNoteEdits() throws {
+        try withBrowser { browser in
+            let entry = Session.Entry(url: NotePage.url(UUID()).absoluteString, title: "Shared", kept: true,
+                                      id: UUID().uuidString, note: "Original")
+            let tab = try #require(browser.keptCopy(entry, space: UUID()))
+            defer { tab.close() }
+            let note = try #require(tab.note)
+            note.text = "Local edit"
+            var renamed = entry
+            renamed.name = "Renamed elsewhere"
+            var nests: [String: Nest] = [:]
+            browser.takeKept(renamed, into: tab, nests: &nests)
+            #expect(tab.note === note && tab.note?.saved == "Local edit")
+            note.sharedVersion = note.saved
+            var remote = renamed
+            remote.note = "Remote edit"
+            browser.takeKept(remote, into: tab, nests: &nests)
+            #expect(tab.note?.saved == "Remote edit")
         }
     }
 
