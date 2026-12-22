@@ -173,10 +173,7 @@ enum SharedPins {
         let loose = shape.tabs.indices.filter { shape.tabs[$0].pin == nil }
         guard loose.count != shape.tabs.count else { return shape }
         let at = Dictionary(uniqueKeysWithValues: loose.enumerated().map { ($1, $0) })
-        let pairs = (shape.pairs ?? []).compactMap { pair -> Session.Pair? in
-            guard let a = at[pair.first], let b = at[pair.second] else { return nil }
-            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
-        }
+        let pairs = (shape.pairs ?? []).compactMap { $0.remapped { at[$0] } }
         return Session.Shape(tabs: loose.map { shape.tabs[$0] }, front: shape.front.flatMap { at[$0] }, pairs: pairs.isEmpty ? nil : pairs)
     }
 
@@ -194,7 +191,7 @@ enum SharedPins {
             at < 0 ? min(-1 - at, count - 1) : first.tabs.indices.contains(at) ? at + count : nil
         }
         let own = (pinPairs ?? []).filter { $0.first < count && $0.second < count && $0.first >= 0 && $0.second >= 0 }
-        let pairs = own + (first.pairs ?? []).map { Session.Pair(first: $0.first + count, second: $0.second + count, share: $0.share, name: $0.name) }
+        let pairs = own + (first.pairs ?? []).compactMap { $0.remapped { $0 + count } }
         return Session.Shape(tabs: pins + first.tabs, front: front, pairs: pairs.isEmpty ? nil : pairs)
     }
 
@@ -203,10 +200,7 @@ enum SharedPins {
     nonisolated static func pinPairs(_ shape: Session.Shape) -> [Session.Pair] {
         let pinned = shape.tabs.indices.filter { shape.tabs[$0].pin != nil }
         let at = Dictionary(uniqueKeysWithValues: pinned.enumerated().map { ($1, $0) })
-        return (shape.pairs ?? []).compactMap { pair in
-            guard let a = at[pair.first], let b = at[pair.second] else { return nil }
-            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
-        }
+        return (shape.pairs ?? []).compactMap { $0.remapped { at[$0] } }
     }
 
     /// The first space's row as sync brings it, apart again: its pins for
@@ -217,10 +211,7 @@ enum SharedPins {
         let loose = shape.tabs.indices.filter { shape.tabs[$0].pin == nil }
         let at = Dictionary(uniqueKeysWithValues: loose.enumerated().map { ($1, $0) })
         let front = shape.front.flatMap { front in pinned.firstIndex(of: front).map { -1 - $0 } ?? at[front] }
-        let pairs = (shape.pairs ?? []).compactMap { pair -> Session.Pair? in
-            guard let a = at[pair.first], let b = at[pair.second] else { return nil }
-            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
-        }
+        let pairs = (shape.pairs ?? []).compactMap { $0.remapped { at[$0] } }
         return (pinned.map { shape.tabs[$0] }, Session.Shape(tabs: loose.map { shape.tabs[$0] }, front: front, pairs: pairs.isEmpty ? nil : pairs))
     }
 
@@ -272,17 +263,18 @@ enum SharedPins {
         // one of its tabs differently. A tab can be in only one pair.
         let pairs = (row.pairs ?? []).filter {
             row.tabs.indices.contains($0.first) && row.tabs.indices.contains($0.second)
-        }.map {
-            Session.Pair(first: $0.first + pins.tabs.count, second: $0.second + pins.tabs.count, share: $0.share, name: $0.name)
+        }.compactMap {
+            $0.remapped { $0 + pins.tabs.count }
         } + (pins.pairs ?? []).filter {
             pins.tabs.indices.contains($0.first) && pins.tabs.indices.contains($0.second)
         }
         var paired = Set<Int>()
         let kept = pairs.compactMap { pair -> Session.Pair? in
-            guard let a = indices[pair.first], let b = indices[pair.second], a != b,
-                  !paired.contains(a), !paired.contains(b) else { return nil }
-            paired.formUnion([a, b])
-            return Session.Pair(first: a, second: b, share: pair.share, name: pair.name)
+            guard let mapped = pair.remapped({ indices[$0] }) else { return nil }
+            let members = [mapped.first, mapped.second] + (mapped.more ?? [])
+            guard members.allSatisfy({ !paired.contains($0) }) else { return nil }
+            paired.formUnion(members)
+            return mapped
         }
         return Session.Shape(tabs: tabs, front: joined.front.flatMap { indices[$0] }, pairs: kept.isEmpty ? nil : kept)
     }

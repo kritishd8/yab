@@ -46,24 +46,7 @@ enum NoteLinkPreview {
     }
 
     private static func read(_ url: URL, limit: Int, prefix: Bool = false) async -> (Data, URL)? {
-        guard publicURL(url) else { return nil }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 12
-        config.httpShouldSetCookies = false
-        let session = URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (bytes, response) = try await session.bytes(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let final = response.url, publicURL(final),
-                  prefix || response.expectedContentLength <= Int64(limit) else { return nil }
-            var data = Data()
-            for try await byte in bytes {
-                if data.count == limit { return prefix ? (data, final) : nil }
-                data.append(byte)
-            }
-            return (data, final)
-        } catch { return nil }
+        await PreviewHTTP.read(url, limit: limit, prefix: prefix)
     }
 
     static func fetch(_ url: URL) async -> [String: String] {
@@ -144,11 +127,4 @@ enum NoteLinkPreview {
         return value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private final class Redirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                        completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(request.url.map(NoteLinkPreview.publicURL) == true ? request : nil)
-        }
-    }
 }

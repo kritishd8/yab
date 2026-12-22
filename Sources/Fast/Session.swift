@@ -86,6 +86,24 @@ enum Session {
         var parked: [Int]? = nil
         var name: String? = nil
         var sizes: [Int: Double]? = nil
+
+        /// Carry the whole split along when a window's tab indices change.
+        nonisolated func remapped(_ index: (Int) -> Int?) -> Pair? {
+            let members = ([first, second] + (more ?? [])).compactMap(index)
+            guard members.count >= 2, Set(members).count == members.count else { return nil }
+            let kept = Set(members)
+            let minimum = minimized.flatMap(index).flatMap { kept.contains($0) ? $0 : nil }
+            let shelf = (parked ?? []).compactMap(index).filter { kept.contains($0) && $0 != minimum }
+            let widths = sizes.map { values in
+                Dictionary(values.compactMap { old, size -> (Int, Double)? in
+                    guard let new = index(old), kept.contains(new) else { return nil }
+                    return (new, size)
+                }, uniquingKeysWith: { a, _ in a })
+            }
+            return Pair(first: members[0], second: members[1], share: share, minimized: minimum,
+                        more: members.count > 2 ? Array(members.dropFirst(2)) : nil,
+                        parked: shelf.isEmpty ? nil : shelf, name: name, sizes: widths)
+        }
     }
 
     struct Shape: Codable {
