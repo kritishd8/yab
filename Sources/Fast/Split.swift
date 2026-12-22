@@ -56,16 +56,27 @@ struct Pair: Equatable, Codable {
     var parked: [Tab.ID]? = nil
     /// An optional name for the group, independent of its tabs' names.
     var name: String? = nil
+    /// Relative widths by pane, retained when a pane is parked or reordered.
+    var sizes: [Tab.ID: CGFloat]? = nil
 
     var members: [Tab.ID] { [first, second] + (more ?? []) }
     var resting: [Tab.ID] { (minimized.map { [$0] } ?? []) + (parked ?? []) }
     var visible: [Tab.ID] { members.filter { !resting.contains($0) } }
+    var visibleSizes: [CGFloat] {
+        let weights = visible.map { id -> CGFloat in
+            let value = sizes?[id] ?? 1
+            return value.isFinite && value > 0 ? value : 1
+        }
+        let total = weights.reduce(0, +)
+        return total > 0 ? weights.map { $0 / total } : weights
+    }
     func contains(_ id: Tab.ID?) -> Bool { id.map { members.contains($0) } ?? false }
     func other(than id: Tab.ID) -> Tab.ID { members.first { $0 != id && !resting.contains($0) } ?? (id == first ? second : first) }
 
     mutating func park(_ id: Tab.ID) {
         guard contains(id), !resting.contains(id) else { return }
         if minimized == nil { minimized = id } else { parked = (parked ?? []) + [id] }
+        syncTwoShare()
     }
 
     mutating func unpark(_ id: Tab.ID) {
@@ -73,6 +84,22 @@ struct Pair: Equatable, Codable {
             minimized = parked?.first
             parked = parked.map { Array($0.dropFirst()) }
         } else { parked?.removeAll { $0 == id } }
+        syncTwoShare()
+    }
+
+    private mutating func syncTwoShare() {
+        guard sizes != nil, visible.count == 2 else { return }
+        share = min(Self.most, max(Self.least, visibleSizes[0]))
+    }
+
+    mutating func setTwoShare(_ value: CGFloat) {
+        share = value
+        let panes = visible
+        guard var weights = sizes, panes.count == 2 else { return }
+        let total = panes.reduce(CGFloat(0)) { $0 + (weights[$1] ?? 1) }
+        weights[panes[0]] = total * value
+        weights[panes[1]] = total * (1 - value)
+        sizes = weights
     }
 
     mutating func arrange(_ ids: [Tab.ID]) {
@@ -80,6 +107,7 @@ struct Pair: Equatable, Codable {
         first = ids[0]
         second = ids[1]
         more = ids.count > 2 ? Array(ids.dropFirst(2)) : nil
+        syncTwoShare()
     }
 
     /// Pairs as a session file keeps them, by where each tab stood in it,
@@ -98,7 +126,11 @@ struct Pair: Equatable, Codable {
             let parked = (kept.parked ?? []).compactMap { made[$0] }.filter { ids.contains($0) && $0 != minimized }
             return Pair(first: ids[0], second: ids[1], share: min(most, max(least, CGFloat(kept.share))),
                         minimized: minimized, more: ids.count > 2 ? Array(ids.dropFirst(2)) : nil,
-                        parked: parked.isEmpty ? nil : parked, name: kept.name)
+                        parked: parked.isEmpty ? nil : parked, name: kept.name,
+                        sizes: kept.sizes.map { Dictionary(uniqueKeysWithValues: $0.compactMap { index, size in
+                            guard let id = made[index], ids.contains(id), size.isFinite, size > 0 else { return nil }
+                            return (id, CGFloat(size))
+                        }) })
         }
     }
 
@@ -155,6 +187,7 @@ enum Side: Equatable {
 @MainActor
 final class SplitDrag: ObservableObject {
     @Published var share: CGFloat?
+    @Published var many: [CGFloat]?
     /// The halves are held and the hand's moves may reach them.
     var armed = false
     /// The share when the divider was taken.
@@ -318,9 +351,7 @@ extension Browser {
            splitBook.place.intersects(measured) {
             origin = measured
         } else if pair.visible.count > 2, let slot = pair.visible.firstIndex(of: id) {
-            let room = splitBook.place
-            let width = max(0, (room.width - CGFloat(pair.visible.count - 1) * Pair.gap) / CGFloat(pair.visible.count))
-            origin = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+            origin = ManySplitLayout.frames(in: splitBook.place, count: pair.visible.count, sizes: pair.visibleSizes)[slot]
         } else {
             origin = SplitLayout(share: pair.share).frame(for: pair.visible.first == id ? .left : .right, in: splitBook.place)
         }
@@ -389,11 +420,9 @@ extension Browser {
         }
         let destination: CGRect
         if restored.visible.count > 2, let slot = restored.visible.firstIndex(of: id) {
-            let count = restored.visible.count
-            let width = max(0, (room.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
-            destination = CGRect(x: room.minX + CGFloat(slot) * (width + Pair.gap), y: room.minY, width: width, height: room.height)
+            destination = ManySplitLayout.frames(in: room, count: restored.visible.count, sizes: restored.visibleSizes)[slot]
         } else {
-            destination = SplitLayout(share: pair.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
+            destination = SplitLayout(share: restored.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
         }
         preparePaneFlight()
         let image = splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
@@ -1621,9 +1650,25 @@ extension Browser {
 
     private func setShare(_ share: CGFloat, of pair: Pair) {
         guard let index = pairs.firstIndex(where: { $0.first == pair.first && $0.second == pair.second }) else { return }
-        pairs[index].share = share
+        pairs[index].setTwoShare(share)
         stagePair = pairs[index]
         rememberSplit()
+    }
+
+    func finishManySplit(_ sizes: [CGFloat]?, panes: [Tab.ID]) {
+        if let sizes, sizes.count == panes.count, sizes.allSatisfy({ $0.isFinite && $0 > 0 }),
+           let pair = stagePair, pair.visible == panes,
+           let index = pairs.firstIndex(where: { $0.first == pair.first && $0.second == pair.second }) {
+            var weights = pairs[index].sizes ?? [:]
+            for (id, size) in zip(panes, sizes) { weights[id] = size * CGFloat(panes.count) }
+            pairs[index].sizes = weights
+            stagePair = pairs[index]
+            rememberSplit()
+        }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { splitDrag.many = nil }
+        splitHeld = false
     }
 
     /// For measuring: the pages made their new widths on every move of the
@@ -1807,7 +1852,7 @@ extension Browser {
         guard share.isFinite, (Pair.least...Pair.most).contains(share),
               let index = pairs.firstIndex(where: { $0.contains(id) && $0.members.count == 2 }) else { return false }
         settleNow()
-        pairs[index].share = share
+        pairs[index].setTwoShare(share)
         restage()
         rememberSplit()
         return true
@@ -1822,6 +1867,7 @@ struct SplitLayout: Layout {
     /// tab would take; the page is placed in the other.
     var room: Side? = nil
     var panes: [Tab.ID] = []
+    var sizes: [CGFloat] = []
 
     struct Place: LayoutValueKey {
         static let defaultValue: Side = .whole
@@ -1833,7 +1879,7 @@ struct SplitLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         if panes.count > 2 {
-            ManySplitLayout(count: panes.count).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+            ManySplitLayout(count: panes.count, sizes: sizes).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
             return
         }
         for view in subviews {
@@ -1860,11 +1906,12 @@ struct SplitLayout: Layout {
     }
 }
 
-/// Equal-width panes in a group of three or more. The two-pane layout keeps
-/// its draggable divider and saved share.
+/// Panes and dividers in a group of three or more.
 struct ManySplitLayout: Layout {
     struct Pane: LayoutValueKey { static let defaultValue = 0 }
+    struct Divider: LayoutValueKey { static let defaultValue: Int? = nil }
     var count: Int
+    var sizes: [CGFloat] = []
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -1872,13 +1919,36 @@ struct ManySplitLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let n = max(1, count)
+        let frames = Self.frames(in: bounds, count: n, sizes: sizes)
         let gap = min(Pair.gap, bounds.width / CGFloat(max(1, n - 1)))
-        let width = max(0, (bounds.width - gap * CGFloat(n - 1)) / CGFloat(n))
         for view in subviews {
+            if let divider = view[Divider.self], divider >= 0, divider < n - 1 {
+                let frame = frames[divider]
+                view.place(at: CGPoint(x: frame.maxX, y: bounds.minY),
+                           proposal: ProposedViewSize(width: gap, height: bounds.height))
+                continue
+            }
             let index = min(n - 1, max(0, view[Pane.self]))
-            let x = bounds.minX + CGFloat(index) * (width + gap)
-            view.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+            let frame = frames[index]
+            view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
         }
+    }
+
+    static func frames(in bounds: CGRect, count: Int, sizes: [CGFloat]) -> [CGRect] {
+        let n = max(1, count)
+        let gap = min(Pair.gap, bounds.width / CGFloat(max(1, n - 1)))
+        let available = max(0, bounds.width - gap * CGFloat(n - 1))
+        let weights = sizes.count == n && sizes.allSatisfy({ $0.isFinite && $0 > 0 })
+            ? sizes : Array(repeating: CGFloat(1), count: n)
+        let total = weights.reduce(0, +)
+        var x = bounds.minX
+        var frames: [CGRect] = []
+        for weight in weights {
+            let width = available * weight / total
+            frames.append(CGRect(x: x, y: bounds.minY, width: width, height: bounds.height))
+            x += width + gap
+        }
+        return frames
     }
 }
 
@@ -2010,6 +2080,7 @@ struct SplitRoom<Content: View>: View {
     @ObservedObject var preview: SplitPreview
     let share: CGFloat
     var panes: [Tab.ID] = []
+    var sizes: [CGFloat] = []
     let book: SplitBook
     /// The room changed width: the window's least width follows.
     let measured: () -> Void
@@ -2018,7 +2089,7 @@ struct SplitRoom<Content: View>: View {
     var body: some View {
         // Keep the same layout container as panes are parked or restored.
         // Switching layout types recreates the native page hosts.
-        SplitLayout(share: drag.share ?? share, room: preview.room, panes: panes) { content }
+        SplitLayout(share: drag.share ?? share, room: preview.room, panes: panes, sizes: drag.many ?? sizes) { content }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book] in
                 let wider = book.room != $0.width
                 book.room = $0.width
@@ -2072,6 +2143,69 @@ struct SplitDivider: View {
         }
         .frame(width: Pair.gap)
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// Each gap in a larger split adjusts the two panes on either side of it.
+struct ManySplitDivider: View {
+    @ObservedObject var browser: Browser
+    let index: Int
+    let flat: Bool
+    @State private var hovering = false
+    @State private var start: [CGFloat]?
+    @State private var panes: [Tab.ID] = []
+
+    var body: some View {
+        ZStack {
+            if flat {
+                Palette.ground
+                Rectangle().fill(Palette.ink.opacity(0.06)).frame(width: 1)
+            }
+            Capsule()
+                .fill(Palette.ink.opacity(start == nil ? 0.28 : 0.5))
+                .frame(width: 3, height: 28)
+                .opacity(hovering || start != nil ? 1 : 0)
+            EdgeHandle(
+                changed: { travel in
+                    if start == nil, let pair = browser.stagePair, pair.visible.count > index + 1 {
+                        panes = pair.visible
+                        start = pair.visibleSizes
+                        browser.splitHeld = true
+                    }
+                    guard let start, start.count > index + 1, browser.stagePair?.visible == panes else { return }
+                    let room = max(1, browser.splitBook.room - Pair.gap * CGFloat(start.count - 1))
+                    let least = min(160 / room, (start[index] + start[index + 1]) * 0.49)
+                    let left = min(start[index] + start[index + 1] - least,
+                                   max(least, start[index] + travel / room))
+                    var sizes = start
+                    sizes[index + 1] += start[index] - left
+                    sizes[index] = left
+                    if browser.splitDrag.many != sizes { browser.splitDrag.many = sizes }
+                },
+                ended: { _, _ in
+                    guard start != nil else { return }
+                    browser.finishManySplit(browser.splitDrag.many, panes: panes)
+                    start = nil
+                },
+                doubled: {
+                    guard let pair = browser.stagePair, pair.visible.count > index + 1 else { return }
+                    var sizes = pair.visibleSizes
+                    let half = (sizes[index] + sizes[index + 1]) / 2
+                    sizes[index] = half
+                    sizes[index + 1] = half
+                    browser.finishManySplit(sizes, panes: pair.visible)
+                },
+                hover: { hovering = $0 }
+            )
+        }
+        .frame(width: Pair.gap)
+        .frame(maxHeight: .infinity)
+        .onDisappear {
+            if start != nil {
+                browser.finishManySplit(nil, panes: panes)
+                start = nil
+            }
+        }
     }
 }
 

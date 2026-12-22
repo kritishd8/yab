@@ -1115,7 +1115,7 @@ struct ContentView: View {
                         // ran again at every navigation for it.
                         let devHere = (!Narrow.dev || browser.devOpen || browser.devMoving) && browser.toolsFront != nil
                         DevRoom(open: devHere && browser.devOpen && !browser.devDetached, side: browser.devSide, rim: devRim, height: devSize.height, width: devSize.width) {
-                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, panes: browser.stagePair?.visible ?? [], book: browser.splitBook, measured: { browser.floorWindow() }) {
+                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, panes: browser.stagePair?.visible ?? [], sizes: browser.stagePair?.visibleSizes ?? [], book: browser.splitBook, measured: { browser.floorWindow() }) {
                             // Keep each native card and note editor with its tab
                             // when the two slots exchange places.
                             ForEach(browser.stages.compactMap { $0 }, id: \.self) { id in
@@ -1130,6 +1130,13 @@ struct ContentView: View {
                                 SplitDivider(browser: browser, drag: browser.splitDrag, flat: !laid)
                                     .layoutValue(key: SplitLayout.Place.self, value: .gap)
                                     .zIndex(2)
+                            }
+                            if browser.splitShown, let panes = browser.stagePair?.visible, panes.count > 2 {
+                                ForEach(0..<(panes.count - 1), id: \.self) { index in
+                                    ManySplitDivider(browser: browser, index: index, flat: !laid)
+                                        .layoutValue(key: ManySplitLayout.Divider.self, value: index)
+                                        .zIndex(2)
+                                }
                             }
                         }
                             if devHere && !browser.devDetached && (browser.devOpen || browser.devMoving) {

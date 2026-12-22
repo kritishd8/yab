@@ -85,6 +85,7 @@ enum Session {
         var more: [Int]? = nil
         var parked: [Int]? = nil
         var name: String? = nil
+        var sizes: [Int: Double]? = nil
     }
 
     struct Shape: Codable {

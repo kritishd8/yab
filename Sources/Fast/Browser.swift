@@ -2843,6 +2843,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let minimized: Int?
         var more: [Int] = []
         var parked: [Int] = []
+        var sizes: [Int: CGFloat]? = nil
+        var name: String? = nil
     }
 
     struct Ghost: Identifiable, Equatable {
@@ -3863,7 +3865,12 @@ final class Browser: NSObject, ObservableObject, Relaying {
             return Session.Pair(first: a, second: b, share: Double(pair.share),
                                 minimized: pair.minimized.flatMap { written[$0] },
                                 more: (pair.more ?? []).compactMap { written[$0] },
-                                parked: (pair.parked ?? []).compactMap { written[$0] }, name: pair.name)
+                                parked: (pair.parked ?? []).compactMap { written[$0] }, name: pair.name,
+                                sizes: pair.sizes.map { sizes in
+                                    Dictionary(uniqueKeysWithValues: sizes.compactMap { id, size in
+                                        written[id].map { ($0, Double(size)) }
+                                    })
+                                })
         }
         // Left with none in front, or on one never written (a private tab,
         // a blank one): none in front when it comes back, not its first pin
@@ -5091,7 +5098,12 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let saved = ClosedPair(first: first, second: second, share: pair.share,
                                    minimized: pair.minimized.flatMap { positions[$0] },
                                    more: (pair.more ?? []).compactMap { positions[$0] },
-                                   parked: (pair.parked ?? []).compactMap { positions[$0] })
+                                   parked: (pair.parked ?? []).compactMap { positions[$0] },
+                                   sizes: pair.sizes.map { sizes in
+                                       Dictionary(uniqueKeysWithValues: sizes.compactMap { id, size in
+                                           positions[id].map { ($0, size) }
+                                       })
+                                   }, name: pair.name)
             for id in pair.members { closedPairs[id] = saved }
         }
         var nowhere = false
@@ -5429,7 +5441,12 @@ final class Browser: NSObject, ObservableObject, Relaying {
             restoredPairs.append(Pair(first: first, second: second, share: saved.share,
                                       minimized: saved.minimized.flatMap { restored[$0] },
                                       more: saved.more.compactMap { restored[$0] },
-                                      parked: saved.parked.compactMap { restored[$0] }))
+                                      parked: saved.parked.compactMap { restored[$0] }, name: saved.name,
+                                      sizes: saved.sizes.map { sizes in
+                                          Dictionary(uniqueKeysWithValues: sizes.compactMap { index, size in
+                                              restored[index].map { ($0, size) }
+                                          })
+                                      }))
         }
         if !restoredPairs.isEmpty { pairs.append(contentsOf: restoredPairs) }
         guard let last = back.last else { return }
