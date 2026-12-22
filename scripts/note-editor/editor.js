@@ -4,6 +4,7 @@ import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
+import { PreviewCache } from './preview-cache.mjs'
 
 const send = value => window.webkit.messageHandlers.note.postMessage(value)
 let editor
@@ -119,8 +120,7 @@ document.addEventListener('dragstart', event => {
   event.dataTransfer.effectAllowed = 'copyLink'
   event.stopPropagation()
 }, true)
-const previews = new Map()
-const requested = new Set()
+const previews = new PreviewCache()
 function webURL(text) {
   try {
     if (/\s/.test(text.trim())) return null
@@ -180,8 +180,6 @@ const LinkPreview = Node.create({
       }
       actions.append(back, remove)
       dom.append(card, actions)
-      const listeners = previews.get(node.attrs.url) || new Set()
-      previews.set(node.attrs.url, listeners)
       function draw(data = {}) {
         if (playing) return
         const attrs = { ...current.attrs, ...data }
@@ -259,10 +257,9 @@ const LinkPreview = Node.create({
           editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, attrs))
         }
       }
-      listeners.add(received)
+      const subscription = previews.subscribe(node.attrs.url, received)
       draw()
-      if (!requested.has(node.attrs.url)) {
-        requested.add(node.attrs.url)
+      if (subscription.request) {
         send({ type: 'preview', url: node.attrs.url })
       }
       return {
@@ -275,8 +272,7 @@ const LinkPreview = Node.create({
           return true
         },
         destroy() {
-          listeners.delete(received)
-          if (!listeners.size) { previews.delete(node.attrs.url); requested.delete(node.attrs.url) }
+          subscription.unsubscribe()
         },
       }
     }
@@ -399,7 +395,7 @@ const Shortcuts = Extension.create({
 })
 window.yabNote = {
   peekModifier(value) { peekModifier = value === 'option' ? 'option' : 'shift' },
-  preview(url, card) { for (const listener of [...(previews.get(url) || [])]) listener(card) },
+  preview(url, card) { previews.receive(url, card) },
   init(initial, dark, peek) {
     peekModifier = peek || 'shift'
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
