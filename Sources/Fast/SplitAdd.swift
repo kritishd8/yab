@@ -744,8 +744,14 @@ extension Browser {
         guard let group = stagePair, group.visible.contains(id), group.visible.count > 1 else {
             return splitBook.place.width
         }
-        let count = group.visible.count
-        return max(0, (splitBook.place.width - CGFloat(count - 1) * Pair.gap) / CGFloat(count))
+        let panes = group.visible
+        let bounds = CGRect(origin: .zero, size: splitBook.place.size)
+        if panes.count == 2 {
+            let layout = SplitLayout(share: splitDrag.share ?? group.share)
+            return layout.frame(for: panes[0] == id ? .left : .right, in: bounds).width
+        }
+        let frames = ManySplitLayout.frames(in: bounds, count: panes.count, sizes: splitDrag.many ?? group.visibleSizes)
+        return frames[panes.firstIndex(of: id)!].width
     }
 
     var splitAddAtTop: Bool {
