@@ -4361,6 +4361,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// `replaceBlank`, for the peek in front too: it has no place in the
     /// row for the swap, so it is kept as a tab first, as its Keep does.
     func cross(_ tab: Tab, to url: URL) {
+        if tab.note != nil {
+            _ = open(url, foreground: true, from: tab)
+            return
+        }
         guard peeking === tab, !isLive(tab) else { return replaceBlank(tab, with: url) }
         keepPeek { [weak self] in self?.replaceBlank(tab, with: url) }
     }
@@ -5180,6 +5184,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             source.address.map { (source, Browser.page($0)) }
         }
         let copies = sources.map { source, url in
+            if source.note != nil { return copyNote(source) }
             // Each copy keeps its source's privacy and sign-ins, as a
             // single Duplicate does, including a private artifact page.
             let tab: Tab
@@ -5196,7 +5201,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         guard !copies.isEmpty else { return }
         // Beside them, but never above the line: a copy is today's.
         tabs.insert(contentsOf: copies, at: max(last + 1, keptEnd))
-        for (tab, source) in zip(copies, sources) { tab.go(to: source.1) }
+        for (tab, source) in zip(copies, sources) where tab.note == nil { tab.go(to: source.1) }
         gathered = Set(copies.map(\.id))
         rememberSession()
     }
@@ -6071,6 +6076,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// top of today's, the column's and the strip's alike.
     func duplicate(_ page: Tab? = nil) {
         guard let source = page ?? active, let url = source.address else { return }
+        if source.note != nil {
+            let copy = copyNote(source)
+            var row = tabs
+            let at = row.firstIndex(where: { $0 === source }) ?? row.count - 1
+            row.insert(copy, at: source.pin != nil || source.kept ? max(keptEnd, at + 1) : min(row.count, at + 1))
+            lay(row)
+            rememberSession()
+            return
+        }
         let copy = open(url, foreground: false, from: source)
         guard let at = tabs.firstIndex(where: { $0 === copy }) else { return }
         if source.pin != nil || source.kept {
@@ -6080,6 +6094,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
         }
         guard let here = tabs.firstIndex(where: { $0 === source }), at != here + 1 else { return }
         move(copy, to: at > here ? here + 1 : here)
+    }
+
+    private func copyNote(_ source: Tab) -> Tab {
+        let url = source.address ?? NotePage.url(source.id)
+        let copy = Tab(shy: source.shy, configuration: source.shy
+            ? Web.configuration(shy: true, store: source.store) : configuration(for: url))
+        prepare(copy)
+        if let note = source.note { installNote(TabNote(text: note.saved), on: copy) }
+        return copy
     }
 
     /// ⌘⇧V. What is in the clipboard, if it is a place, or a search.

@@ -3606,7 +3606,12 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     @ObservationIgnored var httpNavigation = HTTPNavigation(input: nil, destination: nil)
 
     func go(to url: URL, fresh: Bool = false) {
-        note = nil
+        // Notes have no web history to return to. Keep the document and
+        // send navigation to a new tab, as for other native surfaces.
+        if note != nil {
+            onCross?(self, url)
+            return
+        }
         routineSheet = nil
         routineDraft = nil
         if videoOpening.going(to: url) { built?.endVideoOpening() }
