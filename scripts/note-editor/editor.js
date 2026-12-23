@@ -5,6 +5,7 @@ import TaskItem from '@tiptap/extension-task-item'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
 import { PreviewCache } from './preview-cache.mjs'
+import { restoreMarkdown } from './initial-content.mjs'
 
 const send = value => window.webkit.messageHandlers.note.postMessage(value)
 let editor
@@ -410,6 +411,7 @@ window.yabNote = {
       content: initial.doc ? JSON.parse(initial.doc) : initial.html || initial.text ||
         { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 } }] },
       ...(initial.doc || initial.html || !initial.text ? {} : { contentType: 'markdown' }),
+      onBeforeCreate: restoreMarkdown,
       editorProps: {
         attributes: { 'aria-label': 'Note content', spellcheck: 'true' },
         handleKeyDown(view, event) {

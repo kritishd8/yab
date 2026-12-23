@@ -206,14 +206,14 @@ final class TabNote {
         if let document, let data = document.data(using: .utf8),
            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             doc = existing
+        } else if text.isEmpty {
+            doc = ["type": "doc"]
         } else {
-            var content: [[String: Any]] = text.components(separatedBy: .newlines).map { line in
-                var p: [String: Any] = ["type": "paragraph"]
-                if !line.isEmpty { p["content"] = [["type": "text", "text": line]] }
-                return p
-            }
-            if text.isEmpty { content = [] }
-            doc = ["type": "doc", "content": content]
+            // Until the first editor update, the original text is Markdown.
+            // Keep it intact in the first block for the editor's parser.
+            // Appended paragraphs and clips are already literal document nodes.
+            let source: [String: Any] = ["type": "paragraph", "content": [["type": "text", "text": text]]]
+            doc = ["type": "doc", "yabMarkdown": true, "content": [source]]
         }
         doc["content"] = (doc["content"] as? [[String: Any]] ?? []) + blocks
         guard let data = try? JSONSerialization.data(withJSONObject: doc),
