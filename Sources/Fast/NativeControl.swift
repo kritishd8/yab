@@ -134,6 +134,9 @@ final class NativeControl {
                 let id = request["changeId"] as? String ?? session.nativeUndoChange
                     ?? changes.receipts.last(where: { $0.session == session.id && $0.status == "verified" && !$0.undone && $0.version != nil })?.id ?? ""
                 let owner = id == session.nativeUndoChange ? changes.receipts.last(where: { $0.id == id })?.session ?? session.id : session.id
+                if let receipt = changes.receipt(id, session: owner) {
+                    try checkRoutineWrite(receipt.action, target: receipt.target, browser: browser, session: session)
+                }
                 answer(try undo(id, session: owner, browser: browser))
                 session.nativeUndoChange = nil
             default: throw NativeFailure("unsupported", "Unknown native operation")
@@ -339,20 +342,6 @@ final class NativeControl {
 
     private static func zoomResource(_ host: String) -> String { "site-zoom:" + NativeValue.string(host).fingerprint }
 
-    private func routine(_ id: String) throws -> Routine {
-        guard let routine = Routines.shared.all.first(where: { $0.id == id }) else {
-            throw NativeFailure("not_found", "No such routine")
-        }
-        return routine
-    }
-
-    private func routineState(_ routine: Routine) -> NativeValue {
-        .object(["id": .string(routine.id), "name": .string(routine.name),
-                 "title": routine.title.map(NativeValue.string) ?? .null,
-                 "when": .string(routine.when), "prompt": .string(routine.prompt),
-                 "enabled": .bool(routine.off != true), "session": routine.session.map(NativeValue.string) ?? .null])
-    }
-
     private func splitState(_ pair: Pair?) -> NativeValue {
         guard let pair else { return .null }
         return .object(["first": .string(pair.first.uuidString), "name": pair.name.map(NativeValue.string) ?? .null,
@@ -451,8 +440,6 @@ final class NativeControl {
             return ("split:" + tab.id.uuidString, splitState(pair))
         case "routines.create":
             return ("routines", .array(Routines.shared.all.map { .string($0.id) }))
-        case "routines.update", "routines.set_enabled", "routines.run":
-            return ("routine:" + target, routineState(try routine(target)))
         case "settings.open": return ("settings-page", .object(["visible": .bool(SettingsWindow.shared.window?.isVisible == true), "page": .string(SettingsWindow.shared.page.rawValue)]))
         case "space.create": return ("spaces", .object(["enabled": .bool(browser.prefs.usesSpaces), "spaces": .array(browser.spaces.map { versionedSpaceState($0, browser: browser) }), "layout": .string(changes.version("layout:" + windowID(browser), .null))]))
         case "space.switch": return ("active-space", .string(browser.spaceID.uuidString))
@@ -503,7 +490,7 @@ final class NativeControl {
         case "live.set", "live.update", "live.stop":
             let nest = try liveNest(target, browser: browser)
             return ("live:" + nest.id.uuidString, liveState(nest))
-        case "routine.set", "routine.delete": return ("routine:" + target, Self.routineState(try routine(target)))
+        case "routine.set", "routine.delete", "routines.run": return ("routine:" + target, Self.routineState(try routine(target)))
         case "mail.connect", "mail.reconnect", "mail.disconnect":
             return ("mail:" + target, .object(["accounts": .array(MailCenter.shared.accounts.sorted().map(NativeValue.string)), "connecting": .bool(MailCenter.shared.connecting)]))
         default: throw NativeFailure("unsupported", "This action is not supported by this build")
@@ -585,14 +572,6 @@ final class NativeControl {
                                   "operations": changes.receipts.filter { $0.session == session.id }.suffix(12).map { ["id": $0.id, "action": $0.action, "status": $0.status] }]
         if let active = browser.active, !active.shy { out["activeTab"] = metadata(active) }
         out["activeSpaceId"] = browser.spaceID.uuidString
-        if section == "routines" || !query.isEmpty {
-            out["routines"] = Routines.shared.all.filter {
-                query.isEmpty || ($0.name + " " + $0.id).lowercased().contains(query)
-            }.prefix(100).map { routine -> [String: Any] in
-                ["id": routine.id, "name": routine.name, "when": routine.when,
-                 "enabled": routine.off != true, "resourceVersion": changes.version("routine:" + routine.id, routineState(routine))]
-            }
-        }
         out["coverage"] = ["privateTabsExcluded": true, "parkedTabsIncluded": false, "parkedSharedPinsIncluded": true,
                            "visibleTabCount": browser.tabs.filter { !$0.shy }.count]
         out["pinsInEverySpace"] = browser.pinsShared
@@ -601,7 +580,7 @@ final class NativeControl {
         out["selectionCount"] = selection.count
         out["hasMoreSelectedTabs"] = selection.count > 50
         out["permissions"] = ["asking": browser.prefs.agentsAsking.rawValue, "nativeWrite": Self.writable(session),
-                              "userConfirmation": ["space.delete", "mail.disconnect", "mail.connect", "mail.reconnect", "mail.set_read_statuses", "routine.delete"],
+                              "userConfirmation": ["space.delete", "mail.disconnect", "mail.connect", "mail.reconnect", "mail.set_read_statuses", "routine.delete", "routines.create", "routines.run"],
                               "macAccessRequired": false, "policyChangesAllowed": false] as [String: Any]
         out["unresolvedOperations"] = changes.receipts.filter { $0.status == "unknown_outcome" }.suffix(10).map {
             ["action": $0.action, "target": $0.target, "status": $0.status, "message": "Read actual state before attempting this effect again"]
@@ -669,9 +648,6 @@ final class NativeControl {
                                    "document": note.document ?? ""] as [String: Any]
                 }
                 if let pair = browser.pair(of: tab.id) { out["split"] = splitState(pair).any }
-            case "routine":
-                let routine = try routine(id)
-                resource = "routine:" + routine.id; value = routineState(routine)
             case "liveFolder": let nest = try liveNest(id, browser: browser); resource = "live:" + nest.id.uuidString; value = liveState(nest)
             case "routine": resource = "routine:" + id; value = Self.routineState(try routine(id))
             case "folder": _ = try folder(id, browser: browser); resource = "layout:" + windowID(browser); value = folderLayout(browser)
@@ -680,6 +656,16 @@ final class NativeControl {
             out["targetState"] = value.any; out["resourceVersion"] = changes.version(resource, value)
         }
         return out
+    }
+
+    /// A routine cannot change what runs next, including via its live
+    /// folder. Reading a routine's folder runs it and stopping it pauses it.
+    private func checkRoutineWrite(_ action: String, target: String, browser: Browser, session: Agents.Session) throws {
+        let folder = ["live.set", "live.update", "live.stop"].contains(action)
+        guard folder || action.hasPrefix("routine.") || action.hasPrefix("routines."),
+              session.routine != nil || Routines.shared.running(session.id) != nil else { return }
+        if folder, try liveNest(target, browser: browser).live?.source != "routine" { return }
+        throw NativeFailure("read_only", "A routine's own run cannot change routines")
     }
 
     private func apply(_ request: [String: Any], browser: Browser, session: Agents.Session) throws -> [String: Any] {
@@ -697,8 +683,7 @@ final class NativeControl {
         if let previous = try changes.existing(session: session.id, request: requestID, fingerprint: fingerprint) {
             return previous.result?.any as? [String: Any] ?? ["status": previous.status, "operationId": previous.id]
         }
-        // A page a routine read must not be able to rewrite what runs next.
-        if action.hasPrefix("routine."), session.routine != nil { throw NativeFailure("read_only", "A routine's own run cannot change routines") }
+        try checkRoutineWrite(action, target: target, browser: browser, session: session)
         if action == "space.switch", target != Space.mailID.uuidString { _ = try space(target, browser: browser) }
         if action == "tabs.move_to_folder" || action == "folder.ungroup" { _ = try folder(target, browser: browser) }
         if action == "mail.reconnect" || action == "mail.disconnect" {
@@ -727,6 +712,7 @@ final class NativeControl {
             guard let self, let browser else { return }
             do {
                 guard Self.writable(session), changes.receipt(receipt.id, session: session.id)?.status != "cancelled" else { throw NativeFailure("cancelled", "This task was stopped or the operation was cancelled") }
+                try checkRoutineWrite(action, target: target, browser: browser, session: session)
                 let now = try snapshot(action: action, target: target, arguments: arguments, browser: browser)
                 guard changes.version(resource, now.1) == version else { throw NativeFailure("conflict", "The target changed while waiting. Request the action again with its current state") }
                 try ensureIdle(action, target: target, arguments: arguments, browser: browser, operation: receipt.id)
@@ -826,7 +812,6 @@ final class NativeControl {
             let tab = try tab(target, browser: browser)
             return tab.agent != session.id && !tab.allowed.contains(session.id)
         }
-        if action.hasPrefix("routines.") { return true }
         if ["split.open", "split.add", "split.close", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize"].contains(action) {
             return browser.prefs.agentsAsking == .ask
         }
@@ -837,7 +822,7 @@ final class NativeControl {
             if Spaces.store(for: browser.spaceID) !== Spaces.store(for: destination.id) { return true }
             return browser.prefs.agentsAsking == .ask
         }
-        if action == "live.stop" || action == "routine.delete" { return true }
+        if ["live.stop", "routine.delete", "routines.create", "routines.run"].contains(action) { return true }
         // New words run again and again with nobody looking: the person
         // reads them first. A pause, a time or a name only takes an Undo.
         if action == "routine.set" { return arguments["task"] != nil && browser.prefs.agentsAsking != .bypass }
@@ -897,8 +882,6 @@ final class NativeControl {
         case "tabs.pin": return boolean(arguments["value"]) == true ? "Pin tab" : "Unpin tab"
         case "tabs.rename": return "Rename tab"
         case "routines.create": return "Create routine"
-        case "routines.update": return "Edit routine"
-        case "routines.set_enabled": return "Change routine schedule"
         case "routines.run": return "Run routine"
         case "site.set_zoom": return "Set site zoom"
         case "live.add": return "Add live folder"
@@ -915,10 +898,8 @@ final class NativeControl {
         if action == "routines.create" {
             return "Create a routine on \(string(arguments["when"]) ?? ""): \(string(arguments["prompt"]) ?? ""). It will run on its schedule."
         }
-        if action.hasPrefix("routines."), let routine = try? routine(target) {
-            if action == "routines.run" { return "Run “\(routine.name)” now: \(routine.prompt)" }
-            if action == "routines.set_enabled" { return "\(boolean(arguments["value"]) == true ? "Enable" : "Pause") “\(routine.name)”." }
-            return "Edit “\(routine.name)”. Schedule: \(string(arguments["when"]) ?? routine.when). Task: \(string(arguments["prompt"]) ?? routine.prompt)"
+        if action == "routines.run", let routine = try? routine(target) {
+            return "Run “\(routine.name)” now: \(routine.prompt)"
         }
         if action == "mail.disconnect" { return "Disconnect \(target), request revocation of Yab's Google access and remove its local mail and draft files. Calendar may also require sign-in again. Mail at Gmail stays." }
         if action == "mail.connect" || action == "mail.reconnect" {
@@ -1164,22 +1145,6 @@ final class NativeControl {
             case .success: break
             case .failure(let error): throw NativeFailure("invalid_arguments", error.said)
             }
-        case "routines.update":
-            var routine = try routine(target)
-            if let name = string(arguments["name"]) {
-                let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                routine.title = clean.isEmpty ? nil : clean
-            }
-            if let when = string(arguments["when"]) { routine.when = when }
-            if let prompt = string(arguments["prompt"]) { routine.prompt = prompt }
-            switch Routines.shared.put(routine) {
-            case .success: break
-            case .failure(let error): throw NativeFailure("invalid_arguments", error.said)
-            }
-        case "routines.set_enabled":
-            let routine = try routine(target)
-            guard let enabled = boolean(arguments["value"]) else { throw NativeFailure("invalid_arguments", "Choose true or false") }
-            Routines.shared.turn(routine.id, on: enabled)
         case "routines.run":
             let routine = try routine(target)
             guard Routines.shared.run(routine) != nil else {
@@ -1663,17 +1628,6 @@ final class NativeControl {
                 let tab = try tab(receipt.target, browser: browser)
                 guard browser.renameSplit(containing: tab.id, to: string(state["name"])) else {
                     throw NativeFailure("conflict", "This split no longer exists")
-                }
-            case "routines.update", "routines.set_enabled":
-                guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous routine is unavailable") }
-                var restored = try routine(receipt.target)
-                restored.title = string(state["title"])
-                restored.when = string(state["when"]) ?? restored.when
-                restored.prompt = string(state["prompt"]) ?? restored.prompt
-                restored.off = boolean(state["enabled"]) == true ? nil : true
-                switch Routines.shared.put(restored) {
-                case .success: break
-                case .failure(let error): throw NativeFailure("failed", error.said)
                 }
             case "tabs.rename":
                 guard case .object(let state) = receipt.before else { throw NativeFailure("failed", "The previous tab state is unavailable") }

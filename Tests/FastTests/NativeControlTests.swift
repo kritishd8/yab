@@ -701,10 +701,57 @@ struct NativeControlTests {
             let made = try Routines.shared.add(when: "daily 9:00", prompt: "Read the news").get()
             defer { _ = Routines.shared.remove(made.id); session.routine = nil }
             session.routine = made.id
-            let got = call(control, "apply", browser, session, ["action": "routine.set", "target": ["kind": "routine", "id": made.id],
-                                                               "arguments": ["on": false], "requestId": "self"])
-            #expect(got["code"] as? String == "read_only", "\(got)")
+            let target = ["kind": "routine", "id": made.id]
+            let app = ["kind": "application", "id": "app"]
+            let nest = Nest(name: "News")
+            nest.live = Live(source: "routine", host: made.id, show: [])
+            let tab = try #require(browser.active)
+            tab.kept = true
+            tab.nest = nest
+            let folder = ["kind": "liveFolder", "id": nest.id.uuidString]
+            let requests: [(String, [String: String], [String: Any])] = [
+                ("routine.set", target, ["on": false]), ("routine.delete", target, [:]),
+                ("routines.create", app, ["when": "daily 10:00", "prompt": "More news"]),
+                ("routines.run", target, [:]), ("live.set", folder, ["name": "More news"]),
+                ("live.update", folder, [:]), ("live.stop", folder, [:]),
+            ]
+            for (action, destination, arguments) in requests {
+                let got = call(control, "apply", browser, session, ["action": action, "target": destination,
+                                                                   "arguments": arguments, "requestId": action])
+                #expect(got["code"] as? String == "read_only", "\(action) returned \(got)")
+            }
+            #expect(control.changes.receipts.isEmpty)
             #expect(Routines.shared.all.first { $0.id == made.id }?.off != true)
+        }
+    }
+
+    @MainActor @Test func routineActionsShareOneCatalogAndRecheckPendingApproval() throws {
+        let actions = NativeActions.descriptors.compactMap { $0["id"] as? String }
+        #expect(!actions.contains("routines.update") && !actions.contains("routines.set_enabled"))
+        try fixture { control, browser, session in
+            let made = try Routines.shared.add(when: "daily 9:00", prompt: "Read the news").get()
+            defer { _ = Routines.shared.remove(made.id); session.routine = nil }
+            let target = ["kind": "routine", "id": made.id]
+            let paused = call(control, "apply", browser, session, ["action": "routine.set", "target": target,
+                                                                  "arguments": ["on": false], "requestId": "pause"])
+            let pause = try #require(paused["operationId"] as? String)
+            #expect(paused["status"] as? String == "verified")
+            let state = call(control, "context", browser, session, ["target": target])
+            let version = try #require(state["resourceVersion"] as? String)
+            let result = call(control, "apply", browser, session, ["action": "routines.run", "target": target,
+                                                                   "arguments": [:], "requestId": "run", "expectedVersion": version])
+            #expect(result["status"] as? String == "needs_user")
+            let operation = try #require(result["operationId"] as? String)
+            session.routine = made.id
+            control.decide(operation, session: session.id, yes: true)
+            if let anchor = browser.active { anchor.permit = nil; Agents.shared.handBack(anchor) }
+            let receipt = try #require(control.changes.receipt(operation, session: session.id))
+            #expect(receipt.status == "failed")
+            #expect((receipt.result?.any as? [String: Any])?["code"] as? String == "read_only")
+            let undo = call(control, "undo", browser, session, ["changeId": pause])
+            #expect(undo["code"] as? String == "read_only")
+            #expect(Routines.shared.all.first { $0.id == made.id }?.off == true)
+            #expect(Routines.shared.all.first { $0.id == made.id }?.session == nil)
         }
     }
 

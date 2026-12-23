@@ -149,7 +149,8 @@ Use `native_context` and `native_actions` to inspect Yab before `native_apply`. 
 include content; use `notes.append` to preserve formatting or `notes.capture` for sourced quotes
 and links. Tab details include split members and parked IDs. Use `split.open`, `split.add`,
 `split.park`, `split.restore`, `split.rename`, `split.reorder`, `split.resize` and `split.close` to manage them.
-Read routines with the `routines` context section, then use the routine actions in the catalog.
+Read the routines list in `native_context`. Use `routine.set` to edit, pause or resume a routine
+and `routine.delete` to delete one. Both `routines.create` and `routines.run` require confirmation.
 `more_tools("help")` gives product help; `more_tools` also discovers mail, files and other tools.
 
 Files and mail commands use ids from their search results or tool output:

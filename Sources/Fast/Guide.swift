@@ -68,12 +68,9 @@ enum Guide {
     arrange tabs, split.park and split.restore for the shelf, split.rename for group names,
     split.reorder for pane order and split.resize for two-pane widths,
     and split.close to separate without closing tabs. Read split members and parked IDs from
-    native_context's tab details. Read routines with native_context section routines; use
-    routines.create, routines.update, routines.set_enabled or routines.run when requested.
-    Routine changes and runs require user confirmation. Only make splits when useful to the task
-    or requested. notes.replace
-    replaces the entire note, so read it first and preserve existing content and formatting;
-    prefer creating a new note when an existing note should stay intact.
+    native_context's tab details. Only make splits when useful to the task or requested.
+    Read the note before using notes.replace, which replaces the entire document.
+    Create a new note when the existing note should stay intact.
     Small Window and Air Traffic Control: settings.set.small-links turns small windows for links from
     other apps on or off. links.set_route keeps a site's links in a space ("open Linear in Work"), its
     skipSmallWindow opens that site's links in the main window; links.remove_route and
@@ -89,10 +86,14 @@ enum Guide {
     one call; pinned and kept tabs only when they named them (includePinned), which puts those to sleep in
     their places, as ⌘W does; up to 50 per call, never asked first.
     Yab's corner Undo and ⌘Z bring every one back where it was. The answer is plain words: "Closed 9 YouTube tabs."
-    Routines (Settings > AI > Routines, tasks on a schedule): native_context's routines lists them. routine.set
-    pauses or resumes one (on), and changes its time (when), name or task; stopRun ends the run going on now.
-    "Stop my weekly search" is on: false. New task words and routine.delete wait for the user's yes; the rest
-    is undone with native_undo. In a terminal: yab every list, pause, resume, edit, remove.
+    Read scheduled routines in native_context's routines list. Use routines.create to schedule a new
+    task and routines.run to run one now. Both require confirmation. Use routine.set to pause or
+    resume one (on), change its time (when), name or task, or end a current run (stopRun).
+    "Stop my weekly search" means set on to false. Use native_undo to undo an edit.
+    New task wording requires confirmation unless Bypass is on. Use routine.delete only for an
+    explicit deletion, which always requires confirmation.
+    A routine cannot change or start routines during its own run.
+    In a terminal, use yab every list, pause, resume, edit or remove.
     Live Folders (Settings > Live Folders) keep a folder of a site's items with the space's sign-ins:
     settings.set.live-folders turns them on or off, live.add adds a source (GitHub, Linear, Notion,
     Drive, Figma, YouTube or a feed), live.follow_repo follows a repository's pull requests, live.set
@@ -154,7 +155,7 @@ enum Guide {
         return productOverview + "\n\nSettings catalog (some rows appear only when enabled):\n"
             + pages.joined(separator: "\n") + "\n\nCommands:\n" + commands.joined(separator: "; ")
             + "\n\nNative actions: " + NativeActions.descriptors.compactMap { $0["id"] as? String }.joined(separator: "; ")
-            + "\nNotes are tabs. Read their content using native_context with a tab target. Use notes.create with Markdown and optional beside; notes.append preserves formatting, notes.capture adds a sourced quote or link, and notes.replace replaces all content. Split actions include open, add, park, restore, rename and close. Read routines with native_context section routines; routine changes require confirmation. Consult native_actions for schemas."
+            + "\nNotes are tabs. Read their content using native_context with a tab target. Use notes.create with Markdown and optional beside; notes.append preserves formatting, notes.capture adds a sourced quote or link, and notes.replace replaces all content. Split actions include open, add, park, restore, rename and close. Read routines in native_context. Use routines.create, routines.run, routine.set and routine.delete. Consult native_actions for schemas."
     }
 
     /// Goes up when what the skill file says changes, so an older one on
