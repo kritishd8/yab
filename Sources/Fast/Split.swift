@@ -331,6 +331,28 @@ extension Browser {
         return true
     }
 
+    /// Native split.close keeps every tab, including a temporary copy of
+    /// a pin. Finish the separation before taking the operation's snapshot.
+    func separateSplit(containing id: Tab.ID) -> Bool {
+        guard let group = pair(of: id), splitBook.pending == nil,
+              !group.contains(pendingPane), !group.contains(flyingPane) else { return false }
+        let panes = group.members.compactMap { tab(id: $0) }
+        guard panes.count == group.members.count else { return false }
+        for pane in panes {
+            pane.carriedFrom = nil
+            pane.carriedPage = nil
+            pane.pairRest = false
+            splitShots[pane.id] = nil
+        }
+        separate(group)
+        if splitBook.pending != nil {
+            // An on-screen split normally commits on the next frame.
+            settleNow()
+            rememberSplit()
+        }
+        return group.members.allSatisfy { pair(of: $0) == nil }
+    }
+
     func renameSplit(containing id: Tab.ID, to name: String?) -> Bool {
         guard let index = pairs.firstIndex(where: { $0.contains(id) }) else { return false }
         let clean = name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -826,8 +848,8 @@ extension Browser {
 
     /// Remove just one pane from a group, leaving it as a normal tab.
     func removePane(_ id: Tab.ID, from group: Pair) {
-        guard let index = pairs.firstIndex(of: group) else { return }
         settleNow()
+        guard let index = pairs.firstIndex(of: group) else { return }
         var next = group
         let remaining = group.members.filter { $0 != id }
         if remaining.count >= 2 {
@@ -1344,15 +1366,19 @@ extension Browser {
         SplitDeck.shared.land()
     }
 
-    /// A pane dropped in the sidebar becomes an ordinary tab. If it was the
-    /// only visible pane, bring the most recently parked one back first.
+    /// Detaching the only visible pane brings the most recently parked
+    /// one back first. A background split must not take focus.
     private func detachPane(_ id: Tab.ID) {
+        settleNow()
         guard let group = pair(of: id) else { return }
         if group.visible == [id], let recent = group.resting.last,
            let index = pairs.firstIndex(of: group), let pane = tab(id: recent) {
             pairs[index].unpark(recent)
-            if !pane.wake() { pane.revive() }
-            activeID = recent
+            splitShots[recent] = nil
+            if activeID == id {
+                if !pane.wake() { pane.revive() }
+                activeID = recent
+            }
         }
         if let current = pair(of: id) { removePane(id, from: current) }
     }
@@ -1534,7 +1560,7 @@ extension Browser {
         guard let pair = pair(of: id) else { return }
         if pair.members.count > 2 {
             splitHint.leaving = nil
-            removePane(id, from: pair)
+            detachPane(id)
             return
         }
         // A half of a pinned pair: put down, the square keeps both

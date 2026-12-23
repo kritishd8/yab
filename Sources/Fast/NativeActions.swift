@@ -342,7 +342,7 @@ enum NativeActions {
             action("split.open", "Place two open tabs side by side", "tab",
                    ["other": string], required: ["other"]),
             action("split.add", "Add an open tab to this split", "tab", ["other": string], required: ["other"]),
-            action("split.close", "Separate a split, keeping both tabs open", "tab", [:]),
+            action("split.close", "Separate a split, keeping all its tabs open", "tab", [:]),
             action("split.park", "Minimize one split pane to the shelf", "tab", [:]),
             action("split.restore", "Restore a minimized split pane", "tab", [:]),
             action("split.reorder", "Set the left-to-right order of all split panes, including parked panes", "tab",

@@ -846,7 +846,13 @@ final class NativeControl {
             tabs = try browser.tabs(in: folder(target, browser: browser))
         } else if ["split.open", "split.add"].contains(action) {
             tabs = [try tab(target, browser: browser), try tab(string(arguments["other"]) ?? "", browser: browser)]
-        } else if ["tabs.pin", "tabs.rename", "site.set_zoom", "notes.replace", "notes.append", "notes.capture", "split.close", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize"].contains(action) {
+        } else if action == "split.close" {
+            let page = try tab(target, browser: browser)
+            guard let group = browser.pair(of: page.id) else {
+                throw NativeFailure("conflict", "This tab is not in a split in the current space")
+            }
+            tabs = try group.members.map { try tab($0.uuidString, browser: browser) }
+        } else if ["tabs.pin", "tabs.rename", "site.set_zoom", "notes.replace", "notes.append", "notes.capture", "split.park", "split.restore", "split.rename", "split.reorder", "split.resize"].contains(action) {
             tabs = [try tab(target, browser: browser)]
         } else if action == "space.delete" {
             let id = try space(target, browser: browser).id
@@ -1100,10 +1106,9 @@ final class NativeControl {
             }
         case "split.close":
             let page = try tab(target, browser: browser)
-            guard browser.tabs.contains(where: { $0 === page }), browser.pair(of: page.id) != nil else {
-                throw NativeFailure("conflict", "This tab is not in a split in the current space")
+            guard browser.separateSplit(containing: page.id) else {
+                throw NativeFailure("conflict", "The split is unavailable or changing")
             }
-            browser.leaveSplit(page.id)
         case "split.park", "split.restore":
             let page = try tab(target, browser: browser)
             guard browser.tabs.contains(where: { $0 === page }),

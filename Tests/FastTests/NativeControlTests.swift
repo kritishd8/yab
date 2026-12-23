@@ -642,6 +642,42 @@ struct NativeControlTests {
         }
     }
 
+    @MainActor @Test(arguments: [false, true])
+    func splitCloseSeparatesAllPanesBeforeReportingSuccess(parked: Bool) throws {
+        let asking = Store.settings.object(forKey: "agents.asking")
+        defer { Store.settings.set(asking, forKey: "agents.asking") }
+        try fixture { control, browser, session in
+            browser.prefs.agentsAsking = .auto
+            let first = try #require(browser.active)
+            let rest = (1...4).map { browser.open(URL(string: "about:blank#pane-\($0)")!, foreground: false) }
+            browser.lay([first] + rest)
+            let group = Pair(first: first.id, second: rest[0].id, minimized: parked ? rest[0].id : nil,
+                             more: [rest[1].id], parked: parked ? [rest[1].id] : nil)
+            let other = Pair(first: rest[2].id, second: rest[3].id, name: "Keep")
+            browser.pairs = [group, other]
+            let order = browser.tabs.map(\.id)
+            let target = ["kind": "tab", "id": (parked ? first : rest[1]).id.uuidString]
+            rest[0].permit = AgentPermit(kind: .native(label: "Pending", operation: "other"), session: session.id, detail: "")
+            let busy = call(control, "apply", browser, session, ["action": "split.close", "target": target,
+                                                                "arguments": [:], "requestId": "busy"])
+            #expect(busy["code"] as? String == "conflict")
+            #expect(browser.pairs == [group, other])
+            rest[0].permit = nil
+            let result = call(control, "apply", browser, session, ["action": "split.close", "target": target,
+                                                                  "arguments": [:], "requestId": "separate"])
+            #expect(result["status"] as? String == "verified", "\(result)")
+            #expect(result["after"] is NSNull)
+            #expect(browser.pairs == [other])
+            #expect(browser.stagePair == nil && browser.activeID == first.id)
+            #expect(browser.tabs.map(\.id) == order)
+            #expect(browser.splitBook.pending == nil)
+            let again = call(control, "apply", browser, session, ["action": "split.close", "target": target,
+                                                                 "arguments": [:], "requestId": "again"])
+            #expect(again["code"] as? String == "conflict")
+            #expect(browser.pairs == [other])
+        }
+    }
+
     @MainActor @Test func routinesAreListedChangedUndoneAndDeletedOnlyAfterAYes() throws {
         let asking = Store.settings.object(forKey: "agents.asking")
         defer { Store.settings.set(asking, forKey: "agents.asking") }

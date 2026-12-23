@@ -45,6 +45,50 @@ struct SplitActionsReviewTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func leavingTheLastVisiblePaneRestoresOnlyTheMostRecentlyParkedPane(inFront: Bool) throws {
+        try withBrowser { browser in
+            let first = try #require(browser.newNote(markdown: "First"))
+            let second = try #require(browser.newNote(markdown: "Second"))
+            let third = try #require(browser.newNote(markdown: "Third"))
+            let other = try #require(browser.newNote(markdown: "Unrelated"))
+            browser.lay([first, second, third, other])
+            browser.activeID = inFront ? first.id : other.id
+            browser.pairs = [Pair(first: first.id, second: second.id, minimized: second.id,
+                                  more: [third.id], parked: [third.id])]
+            browser.leaveSplit(first.id)
+            #expect(browser.pair(of: first.id) == nil)
+            #expect(browser.pairs.first?.visible == [third.id])
+            #expect(browser.pairs.first?.resting == [second.id])
+            #expect(browser.activeID == (inFront ? third.id : other.id))
+            #expect(browser.tab(id: first.id) === first)
+        }
+    }
+
+    @Test func nativeSeparationWaitsForTheShelfAndKeepsCopiesOpen() throws {
+        try withBrowser { browser in
+            let source = try #require(browser.newNote(markdown: "Original"))
+            let copy = try #require(browser.newNote(markdown: "Edited copy"))
+            let page = try #require(browser.newNote(markdown: "Page"))
+            browser.lay([source, copy, page])
+            browser.activeID = copy.id
+            copy.carriedFrom = source.id
+            copy.carriedPage = source.address
+            let pair = Pair(first: copy.id, second: page.id)
+            browser.pairs = [pair]
+            browser.pendingPane = page.id
+            #expect(!browser.separateSplit(containing: copy.id))
+            #expect(browser.pairs == [pair] && copy.carriedFrom == source.id)
+            browser.pendingPane = nil
+            #expect(browser.separateSplit(containing: copy.id))
+            #expect(browser.pairs.isEmpty && browser.activeID == copy.id)
+            #expect(copy.carriedFrom == nil && copy.carriedPage == nil)
+            browser.dropCarried([copy.id])
+            #expect(browser.tab(id: copy.id)?.note?.saved == "Edited copy")
+            #expect(browser.tab(id: source.id)?.note?.saved == "Original")
+        }
+    }
+
     @Test func duplicateSplitIncludesEveryPaneAndShelfState() throws {
         try withBrowser { browser in
             let tabs = (0..<3).map { index -> Fast.Tab in
