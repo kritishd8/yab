@@ -28,6 +28,71 @@ struct SplitPinCloseTests {
     private let held = URL(string: "https://example.test/held")!
     private let page = URL(string: "https://example.test/page")!
 
+    @Test(arguments: [0, 1, 2])
+    func draggingAnyPanePinsTheWholeSplitAndCmdWClosesIt(pane: Int) async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let landing = browser.open(URL(string: "https://example.test/landing")!, foreground: false)
+        let a = browser.open(held, foreground: true)
+        let b = browser.open(page, foreground: false)
+        let c = browser.open(URL(string: "https://example.test/third")!, foreground: false)
+        browser.split(b, with: a)
+        browser.split(c, with: a)
+        try await settle(browser)
+        let split = try #require(browser.pair(of: a.id))
+        let pages = [a, b, c]
+        #expect(browser.pinDraggedSplit(pages[pane], cell: 0))
+        #expect(pages.allSatisfy { $0.pin != nil })
+        #expect(browser.pinPair(of: a.id)?.members == split.members)
+        browser.select(pages[pane])
+        browser.shut([pages[pane]], byKey: true)
+        try await settle(browser)
+        #expect(pages.allSatisfy { $0.pin != nil && $0.asleep })
+        #expect(browser.pinPair(of: a.id)?.members == split.members)
+        #expect(browser.active === landing)
+    }
+
+    @Test func cmdWOnAPinnedSplitPutsDownEveryPane() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let landing = browser.open(URL(string: "https://example.test/landing")!, foreground: false)
+        let a = browser.open(held, foreground: true)
+        let b = browser.open(page, foreground: false)
+        let c = browser.open(URL(string: "https://example.test/third")!, foreground: false)
+        browser.split(b, with: a)
+        browser.split(c, with: a)
+        try await settle(browser)
+        let split = try #require(browser.pair(of: a.id))
+        browser.pinPair(split)
+        browser.select(a)
+        browser.shut([a], byKey: true)
+        try await settle(browser)
+        #expect([a, b, c].allSatisfy { $0.pin != nil && $0.asleep })
+        #expect(browser.pinPair(of: a.id)?.members == split.members)
+        #expect(browser.active === landing)
+    }
+
+    @Test func cmdWOnASidebarPinnedSplitPutsDownEveryPane() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let landing = browser.open(URL(string: "https://example.test/landing")!, foreground: false)
+        let a = browser.open(held, foreground: true)
+        let b = browser.open(page, foreground: false)
+        let c = browser.open(URL(string: "https://example.test/third")!, foreground: false)
+        browser.split(b, with: a)
+        browser.split(c, with: a)
+        try await settle(browser)
+        let split = try #require(browser.pair(of: a.id))
+        browser.keepTabs([a])
+        #expect([a, b, c].allSatisfy { $0.kept })
+        browser.select(a)
+        browser.shut([a], byKey: true)
+        try await settle(browser)
+        #expect([a, b, c].allSatisfy { $0.kept && $0.asleep })
+        #expect(browser.storedSplit(of: a.id)?.members == split.members)
+        #expect(browser.active === landing)
+    }
+
     /// A pin or kept tab in a pair itself, as Arc's splits brought in make
     /// one (SpaceImport.adopt) and older sessions hold: ⌘W puts it down,
     /// out of the pair, and the other half has the width.

@@ -1210,14 +1210,10 @@ final class ColumnHand: NSObject {
             travel = 0
             aim = nil
             target = from
-            let pair = pinnablePair(tab)
             land(tab, at: pinCenter(carry.index, count: count), size: CGSize(width: cell.width, height: cell.height)) {
                 // A pair row: the pair pinned as one, its square where the
                 // gap was, as the menu's Pin Pair makes it (PinPairs.swift).
-                if let pair {
-                    browser.pinPair(pair, cell: carry.index)
-                    return
-                }
+                if browser.pinDraggedSplit(tab, cell: carry.index) { return }
                 // A half of a pair leaves a square on its page (`pin`).
                 let pinned = browser.pin(tab) ?? tab
                 browser.move(pinned, to: carry.index)
@@ -1942,7 +1938,7 @@ final class ColumnHand: NSObject {
                  size: CGSize(width: columnWidth, height: SideBar.row)) {
                 // A pinned pair's square comes down a pair row (`unpin`),
                 // both halves where it lands.
-                let halves = [tab] + [browser.pinMate(of: tab)].compactMap { $0 }
+                let halves = browser.pinMembers(of: tab)
                 browser.unpin(tab)
                 if spot.kept, halves.allSatisfy(\.keepable) {
                     for half in halves {
@@ -1966,7 +1962,7 @@ final class ColumnHand: NSObject {
         let start = pinCenter(pinFrom, count: count)
         let end = pinCenter(pinGoal, count: count)
         let left = CGSize(width: start.x + pinTravel.width - end.x, height: start.y + pinTravel.height - end.y)
-        if pinGoal != pinFrom { browser.move(tab, to: browser.pinRow(forCell: pinGoal, moving: tab, from: pinFrom)) }
+        if pinGoal != pinFrom { browser.movePinGroup(tab, toCell: pinGoal) }
         pinDragging = nil
         pinTravel = .zero
         resting = tab.id
@@ -1981,7 +1977,7 @@ final class ColumnHand: NSObject {
 
     private func pinPlace(_ index: Int, shared: Bool, moving: Bool = false) -> Int {
         guard let browser, browser.showsShared(browser.spaceID) else { return index }
-        let count = browser.tabs.prefix { $0.everywhere != nil }.count
+        let count = browser.gridPins.prefix { $0.everywhere != nil }.count
         return shared ? min(index, max(0, count - (moving ? 1 : 0))) : max(index, count)
     }
 
@@ -2003,7 +1999,7 @@ final class ColumnHand: NSObject {
     /// The pair whose row `tab` heads, when it can be pinned as one: let go
     /// in the pins, it becomes a pinned pair's square (PinPairs.swift).
     private func pinnablePair(_ tab: Tab) -> Pair? {
-        guard let browser, tab.pin == nil, let pair = browser.pair(of: tab.id), pair.first == tab.id, browser.canPinPair(pair) else { return nil }
+        guard let browser, tab.pin == nil, let pair = browser.pair(of: tab.id), browser.canPinPair(pair) else { return nil }
         return pair
     }
 
@@ -2067,7 +2063,7 @@ final class ColumnHand: NSObject {
         let blank = browser.tabs.filter { ids.contains($0.id) && $0.isBlank }.count
         // A pair row in the hand is drawn as the pair row, not a stack of
         // two, and goes up into the pins as one square (PinPairs.swift).
-        let pair = browser.pair(of: tab.id).flatMap { pair in ids == [pair.first, pair.second] ? pair : nil }
+        let pair = browser.pair(of: tab.id).flatMap { pair in ids == pair.members ? pair : nil }
         let mate = pair.flatMap { browser.tab(id: $0.second) }
         let pinnable = pair.map { browser.canPinPair($0) ? 1 : 0 } ?? ids.count - blank
         herd = Herd(ids: ids, members: Set(ids), held: tab.id, pinnable: pinnable, home: home, index: home, grip: startAt.y - middle)
@@ -2164,8 +2160,9 @@ final class ColumnHand: NSObject {
             page.hand(spot, ColumnMotion.settle)
             page.stackGoes(into: false)
             self.herd?.pinAt = nil
-            if let pair = browser.pair(of: herd.held), herd.ids == [pair.first, pair.second] {
-                browser.pinPair(pair, cell: at)
+            if let pair = browser.pair(of: herd.held), Set(herd.ids) == Set(pair.members),
+               let held = group.first(where: { $0.id == herd.held }) {
+                browser.pinDraggedSplit(held, cell: at)
             } else {
                 browser.pin(group, at: at)
             }

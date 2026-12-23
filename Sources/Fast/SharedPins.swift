@@ -190,7 +190,7 @@ enum SharedPins {
         let front = first.front.flatMap { at in
             at < 0 ? min(-1 - at, count - 1) : first.tabs.indices.contains(at) ? at + count : nil
         }
-        let own = (pinPairs ?? []).filter { $0.first < count && $0.second < count && $0.first >= 0 && $0.second >= 0 }
+        let own = (pinPairs ?? []).compactMap { $0.remapped { (0..<count).contains($0) ? $0 : nil } }
         let pairs = own + (first.pairs ?? []).compactMap { $0.remapped { $0 + count } }
         return Session.Shape(tabs: pins + first.tabs, front: front, pairs: pairs.isEmpty ? nil : pairs)
     }
@@ -315,6 +315,7 @@ enum SharedPins {
     struct PairMark: Equatable {
         var first: String?
         var second: String?
+        var more: [String?]
         var share: Double
     }
 
@@ -323,9 +324,11 @@ enum SharedPins {
     static func marks(_ entries: [Session.Entry], pairs: [Session.Pair]) -> [Mark] {
         var marks = entries.map(Mark.init)
         for pair in pairs where entries.indices.contains(pair.first) && entries.indices.contains(pair.second) {
-            let mark = PairMark(first: entries[pair.first].id, second: entries[pair.second].id, share: pair.share)
-            marks[pair.first].pair = mark
-            marks[pair.second].pair = mark
+            let members = [pair.first, pair.second] + (pair.more ?? [])
+            guard members.allSatisfy({ entries.indices.contains($0) }) else { continue }
+            let mark = PairMark(first: entries[pair.first].id, second: entries[pair.second].id,
+                                more: (pair.more ?? []).map { entries[$0].id }, share: pair.share)
+            for member in members { marks[member].pair = mark }
         }
         return marks
     }
@@ -727,7 +730,7 @@ extension Browser {
         })
         let restored = Pair.restore(savedPairs, made: made)
         let sharedIDs = Set(mine.map(\.id) + next.map(\.id))
-        let pairedIDs = Set(restored.flatMap { [$0.first, $0.second] })
+        let pairedIDs = Set(restored.flatMap(\.members))
         // Replace the shared pins' pairs, including an explicit separation;
         // leave this window's other splits alone.
         let retained = pairs.filter {

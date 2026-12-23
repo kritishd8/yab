@@ -277,7 +277,7 @@ final class ColumnCell: NSHostingView<AnyView> {
             let mate = browser.pinMate(of: pin)
             if mate == nil { hitTab = pin }
             other = mate.map(ObjectIdentifier.init)
-            live = pin.id == context.liveID || (mate != nil && mate?.id == context.liveID)
+            live = browser.pinMembers(of: pin).contains { $0.id == context.liveID }
             picked = browser.isPicked(pin)
             editing = browser.editingPin == pin.id
         case .home(let pin):

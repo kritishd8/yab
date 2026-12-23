@@ -335,7 +335,10 @@ extension Browser {
         // Arc's has no Pin Tab nor New Folder.
         guard !blank else { return }
         var going = group.filter(\.keepable)
-        for tab in going { if let other = partner(of: tab), other.keepable, !going.contains(where: { $0 === other }) { going.append(other) } }
+        for tab in group where tab.keepable {
+            for other in (pair(of: tab.id)?.members ?? []).compactMap({ self.tab(id: $0) })
+                where other.keepable && !going.contains(where: { $0 === other }) { going.append(other) }
+        }
         guard !going.isEmpty else { return }
         let ids = Set(going.map(\.id))
         going = tabs.filter { ids.contains($0.id) }
@@ -359,7 +362,10 @@ extension Browser {
     func releaseTabs(_ group: [Tab]) {
         if startsArranging { return arranging { releaseTabs(group) } }
         var going = group.filter(\.kept)
-        for tab in going { if let other = partner(of: tab), other.kept, !going.contains(where: { $0 === other }) { going.append(other) } }
+        for tab in group {
+            for other in (pair(of: tab.id)?.members ?? []).compactMap({ self.tab(id: $0) })
+                where other.kept && !going.contains(where: { $0 === other }) { going.append(other) }
+        }
         guard !going.isEmpty else { return }
         let ids = Set(going.map(\.id))
         going = tabs.filter { ids.contains($0.id) }

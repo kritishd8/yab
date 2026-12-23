@@ -179,15 +179,27 @@ extension Browser {
         }
         // Mail's own page is the space itself, never closed by hand in it:
         // ⌘W there does nothing, the cross on a tab of it closes that tab.
-        let group = inMail ? group.filter { !MailPage.isMail($0.pending ?? $0.address) } : group
+        let requested = inMail ? group.filter { !MailPage.isMail($0.pending ?? $0.address) } : group
+        // A pinned split is one square, including its parked panes. Closing
+        // it with the keyboard puts down the whole square, not just its front.
+        let pinned = byKey && requested.count == 1 ? storedSplit(of: requested[0].id) : nil
+        let group = pinned.map { pair in pair.members.compactMap { tab(id: $0) } } ?? requested
         guard !group.isEmpty else { return }
+        func finish() {
+            guard let pinned else { return closeAsking(group) }
+            Leaving.each(group) { [weak self] leave in
+                guard leave, let self, let current = self.storedSplit(of: pinned.first),
+                      Set(current.members) == Set(pinned.members) else { return }
+                self.closeStoredSplit(current)
+            }
+        }
         let calling = Set(group.filter(\.onCall).map(\.id))
         // A page holding something typed asks first (LeavePage.swift).
-        guard !calling.isEmpty else { return closeAsking(group) }
+        guard !calling.isEmpty else { return finish() }
         let now = CACurrentMediaTime()
         if let armed = calls.armed, armed.tabs == calling, now - armed.at < Calls.again {
             calls.armed = nil
-            return closeAsking(group)
+            return finish()
         }
         calls.armed = (calling, now)
         let caps = byKey ? (Keymap.shared.keys(.closeTab)?.caps ?? []) : []

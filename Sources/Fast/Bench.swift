@@ -6798,7 +6798,7 @@ final class Bench {
                 browser.openPinPair(pair)
             case "closepair":
                 guard let pair = browser.pinPair(of: target?.id ?? browser.activeID) else { answer(missing(request)); return }
-                browser.closePinPair(pair)
+                browser.closeStoredSplit(pair)
             case "lifts":
                 let lifts = StageView.lifts
                 StageView.lifts = []

@@ -187,6 +187,8 @@ struct TabBar: View {
         guard browser.spacesShown, browser.showsShared(browser.spaceID) else { return [] }
         return Array(browser.tabs.prefix { $0.everywhere != nil })
     }
+    /// Shared splits occupy one favorite, even though their pages each have a row.
+    private var aheadCells: [Tab] { ahead.filter { !browser.pinTucked($0) } }
     private static var pinStride: CGFloat { Metrics.pinWidth + Metrics.tabGap }
     /// The stroke between the kept and today's: only with something kept to
     /// part them from, a kept tab or an empty folder of yours, as `layout`
@@ -204,7 +206,7 @@ struct TabBar: View {
         let pins = ahead
         guard !pins.isEmpty else { return 0 }
         let editing = pins.contains { $0.id == browser.editingTab } ? Self.fieldRoom - Metrics.pinWidth : 0
-        return CGFloat(pins.count) * Self.pinStride + KeptDivider.width + Metrics.tabGap + editing
+        return CGFloat(aheadCells.count) * Self.pinStride + KeptDivider.width + Metrics.tabGap + editing
     }
     /// A pin ahead of the capsule edited as an address: the field it grows
     /// into, whatever the strip's width, which is worked out from it.
@@ -262,7 +264,7 @@ struct TabBar: View {
                     HStack(spacing: Metrics.tabGap) {
                         let pins = ahead
                         if !pins.isEmpty {
-                            aheadPins(pins)
+                            aheadPins(aheadCells)
                             KeptDivider()
                         }
                         SpaceCapsule(browser: browser, plan: CapsulePlan.strip(name: browser.space.name), up: false)
@@ -788,7 +790,11 @@ struct TabBar: View {
                 var still = Transaction()
                 still.disablesAnimations = true
                 withTransaction(still) {
-                    if out { browser.unpin(tab) } else if goal != from { browser.move(tab, to: goal) }
+                    if out {
+                        if let pair = browser.pinPair(of: tab.id) { browser.unpinPair(pair) } else { browser.unpin(tab) }
+                    } else if goal != from {
+                        browser.movePinGroup(tab, toCell: goal)
+                    }
                     aheadHeld = nil
                     aheadResting = out ? nil : tab.id
                     aheadRest = out ? 0 : aheadTravel - CGFloat(goal - from) * Self.pinStride
@@ -1235,7 +1241,9 @@ struct TabBar: View {
                             // over the gap, the capsule, the gap, the stroke
                             // and the gap before it.
                             let past = -value.location.x - 3 * Metrics.tabGap - capsuleWidth - KeptDivider.width
-                            next.index = min(max(0, Int((CGFloat(lead) - past / pinStride).rounded())), lead)
+                            let cell = min(max(0, Int((CGFloat(aheadCells.count) - past / pinStride).rounded())), aheadCells.count)
+                            next.index = cell < aheadCells.count
+                                ? (ahead.firstIndex { $0 === aheadCells[cell] } ?? lead) : lead
                         } else {
                             next.index = lead + min(max(0, Int(value.location.x / pinStride)), pins - lead)
                         }
@@ -1389,11 +1397,7 @@ struct TabBar: View {
                         // the half staying in the pair.
                         // A pair that can be pinned as one is: one square,
                         // as its menu's Pin Pair makes it (PinPairs.swift).
-                        if plan.pinned, let pair = browser.pair(of: tab.id), browser.canPinPair(pair) {
-                            browser.pinPair(pair, cell: plan.index)
-                            stays = true
-                        } else if plan.pinned, browser.pair(of: tab.id) != nil {
-                            if let square = browser.pin(tab) { browser.move(square, to: plan.index) }
+                        if plan.pinned, browser.pinDraggedSplit(tab, cell: browser.pinCell(forRow: plan.index)) {
                             stays = true
                         } else if plan.pinned { browser.pin(tab) } else { browser.unpin(tab) }
                     }
@@ -1444,7 +1448,11 @@ struct TabBar: View {
         still.disablesAnimations = true
         withTransaction(still) {
             if plan.pinned {
-                browser.pin(group, at: plan.index)
+                if let pair = browser.pair(of: tab.id), Set(pair.members) == ids {
+                    browser.pinDraggedSplit(tab, cell: browser.pinCell(forRow: plan.index))
+                } else {
+                    browser.pin(group, at: plan.index)
+                }
             } else if let into = plan.into, let nest = browser.nests.first(where: { $0.id == into }) {
                 browser.file(group, in: nest)
             } else {
@@ -2393,6 +2401,7 @@ private struct TabPill: View, Equatable {
     let joint: Joint?
     /// The pair is on screen, this half in front or not.
     let paired: Bool
+    let pinMembers: [Tab]
     /// The next space's (StripComing): an agent's face at rest (StillFace).
     let pictured: Bool
     let width: CGFloat
@@ -2432,6 +2441,7 @@ private struct TabPill: View, Equatable {
         editing = browser.editingTab == tab.id
         editingPin = browser.editingPin == tab.id
         picked = !live && browser.isPicked(tab)
+        pinMembers = browser.pinMembers(of: tab)
         refusals = browser.refusals
         pictured = row != nil
         if let row {
@@ -2457,7 +2467,8 @@ private struct TabPill: View, Equatable {
         a.tab === b.tab && a.glyph == b.glyph && a.density == b.density && a.live == b.live && a.width == b.width && a.room == b.room
             && a.asPin == b.asPin && a.lifted == b.lifted && a.editing == b.editing
             && a.editingPin == b.editingPin && a.picked == b.picked && a.refusals == b.refusals
-            && a.joint == b.joint && a.paired == b.paired && a.hangs == b.hangs && a.pictured == b.pictured
+            && a.joint == b.joint && a.paired == b.paired && a.pinMembers.map(\.id) == b.pinMembers.map(\.id)
+            && a.hangs == b.hangs && a.pictured == b.pictured
     }
     private var pinned: Bool { (asPin ?? (tab.pin != nil)) && !editing }
     /// Kept, and gone on from the page it was kept at (PinnedHome.swift).
@@ -2481,6 +2492,11 @@ private struct TabPill: View, Equatable {
                 Group {
                     if editingPin {
                         PinField(browser: browser, tab: tab)
+                    } else if pinMembers.count > 1, tab.everywhere != nil {
+                        SplitRowMarks(tabs: pinMembers, glyph: glyph, expanded: hovering, dimSleeping: false)
+                            .scaleEffect(0.72)
+                            .frame(width: span, height: 16)
+                            .padding(.vertical, Density.current.tabPad)
                     } else {
                         keyed(16, room: 7, lettered: !((glyph == .icons || tab.customMark != nil) && tab.displayIcon != nil)) {
                             PinNumber(browser: browser, tab: tab, size: 12, tint: color) {

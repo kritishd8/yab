@@ -1531,10 +1531,7 @@ struct SideBar: View {
                     let cell = pinGeometry(count: count)
                     land(tab, at: pinCenter(carry.index, count: count), size: CGSize(width: cell.width, height: cell.height)) {
                         // A pair row: pinned as one (PinPairs.swift).
-                        if let pair = browser.pair(of: tab.id), browser.canPinPair(pair) {
-                            browser.pinPair(pair, cell: carry.index)
-                            return
-                        }
+                        if browser.pinDraggedSplit(tab, cell: carry.index) { return }
                         // A half of a pair leaves a square on its page (`pin`).
                         let pinned = browser.pin(tab) ?? tab
                         browser.move(pinned, to: carry.index)
@@ -2218,8 +2215,9 @@ struct SideBar: View {
                 hand.at = spot
                 herdKept = true
                 self.herd?.pinAt = nil
-                if let pair = browser.pair(of: herd.held), herd.ids == [pair.first, pair.second] {
-                    browser.pinPair(pair, cell: at)
+                if let pair = browser.pair(of: herd.held), Set(herd.ids) == Set(pair.members),
+                   let held = group.first(where: { $0.id == herd.held }) {
+                    browser.pinDraggedSplit(held, cell: at)
                 } else {
                     browser.pin(group, at: at)
                 }
@@ -3313,7 +3311,10 @@ struct PinSquare: View {
         let _ = SpacePager.touched()
         let markSide = min(16, scale * 16 / 34)
         Group {
-            if let mate, !editing {
+            if mate != nil, tab.everywhere != nil, !editing {
+                SplitRowMarks(tabs: browser.pinMembers(of: tab), glyph: glyph, expanded: hovering, dimSleeping: false)
+                    .frame(width: width, height: 26, alignment: .center)
+            } else if let mate, !editing {
                 PinPairMarks(first: tab, second: mate, glyph: glyph, size: markSide, room: width)
             } else if editing {
                 PinField(browser: browser, tab: tab)
@@ -3439,9 +3440,6 @@ struct PinPairMarks: View {
 
     private func mark(_ tab: Tab, _ side: CGFloat) -> some View {
         Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil, letter: tab.monogram, size: side)
-            .opacity(tab.pairRest ? 0.32 : 1)
-            .saturation(tab.pairRest ? 0 : 1)
-            .animation(.easeOut(duration: 0.18), value: tab.pairRest)
     }
 }
 
@@ -3487,7 +3485,8 @@ struct PairRow: View {
         let pointed = hovering && !lifted
         GeometryReader { _ in
             HStack(spacing: 8) {
-                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, expanded: on)
+                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, expanded: on,
+                              dimSleeping: browser.storedSplit(of: first.id) == nil)
                 if browser.editingSplit == first.id {
                     TabAddressField(browser: browser, tab: first.id)
                         .frame(height: titleSize + 4)
@@ -3555,10 +3554,11 @@ struct PairRow: View {
 }
 
 /// The front mark stays readable while the other cards fan out behind it.
-private struct SplitRowMarks: View {
+struct SplitRowMarks: View {
     let tabs: [Tab]
     let glyph: Glyph
     let expanded: Bool
+    var dimSleeping = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -3567,7 +3567,7 @@ private struct SplitRowMarks: View {
         ZStack(alignment: .leading) {
             ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
                 Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil,
-                     letter: tab.monogram, size: 15, dim: tab.asleep)
+                     letter: tab.monogram, size: 15, dim: dimSleeping && tab.asleep)
                     .frame(width: 21, height: 21)
                     .background { // design: fixed size favicon tile, no card padding
                         RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: fixed size favicon tile

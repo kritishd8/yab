@@ -402,7 +402,7 @@ enum ColumnLayout {
             if let tab {
                 // A pinned pair's id names both: the cell is drawn anew when
                 // the pair comes or goes.
-                let mate = browser.pinMate(of: tab).map { "+" + $0.id.uuidString } ?? ""
+                let mate = browser.pinMembers(of: tab).dropFirst().map { "+" + $0.id.uuidString }.joined()
                 items.append(ColumnItem(id: "pin " + tab.id.uuidString + mate, kind: .pin(tab), indent: 0, y: y, height: grid.height, x: x, width: grid.width))
             } else {
                 items.append(ColumnItem(id: "pin gap \(gap)", kind: .pinGap, indent: 0, y: y, height: grid.height, x: x, width: grid.width))

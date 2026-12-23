@@ -5666,8 +5666,19 @@ final class Browser: NSObject, ObservableObject, Relaying {
         let pinned = pinnedCount
         if tab.pin != nil, index >= pinned { return }
         if tab.pin == nil, index < pinned { return }
-        folderBook.moving.formUnion([tab.id] + (partner(of: tab).map { [$0.id] } ?? []))
-        if let other = partner(of: tab) {
+        let group = pair(of: tab.id)?.members
+        folderBook.moving.formUnion(group ?? [tab.id])
+        if let group, group.count > 2 {
+            let ids = Set(group)
+            var alone = tabs
+            let held = alone.remove(at: here)
+            alone.insert(held, at: min(max(0, index), alone.count))
+            let before = alone.prefix { $0.id != tab.id }.filter { !ids.contains($0.id) }.count
+            let members = tabs.filter { ids.contains($0.id) }
+            var rest = tabs.filter { !ids.contains($0.id) }
+            rest.insert(contentsOf: members, at: min(before, rest.count))
+            tabs = rest
+        } else if let other = partner(of: tab) {
             // The two go together, where the one was let go.
             tabs = Browser.moving(tabs, tab.id, to: index, with: other.id)
         } else {
