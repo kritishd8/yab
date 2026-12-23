@@ -310,8 +310,7 @@ private struct NoteWebArea: NSViewRepresentable {
     func makeCoordinator() -> NoteBridge { NoteBridge(note: note, toaster: toaster) }
 
     func makeNSView(context: Context) -> StageView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        let config = NoteWebView.editorConfiguration()
         config.userContentController.add(context.coordinator, name: "note")
         if let url = Bundle.main.url(forResource: "editor", withExtension: "js", subdirectory: "NoteEditor"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
@@ -557,6 +556,15 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 @MainActor
 final class NoteWebView: WKWebView {
     weak var bridge: NoteBridge?
+
+    /// The pool must survive sleep and wake. Each note still gets its
+    /// own ephemeral storage and script handlers.
+    static func editorConfiguration() -> WKWebViewConfiguration {
+        let config = WKWebViewConfiguration()
+        config.processPool = Web.pool
+        config.websiteDataStore = .nonPersistent()
+        return config
+    }
 
     static func containing(_ view: NSView) -> NoteWebView? {
         var current: NSView? = view
