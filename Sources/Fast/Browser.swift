@@ -8314,7 +8314,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 dropScope()
                 typed = ""
                 picked = nil
-                if let here { splitClick(here) } else if let elsewhere { splitBeside(page, with: elsewhere) }
+                if let here { splitClick(here) } else if let elsewhere { splitBeside(page, with: elsewhere, replacingOther: true) }
                 return
             }
         }
@@ -9058,7 +9058,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // Split View's own field: as its Return.
             if asking == .split {
                 place(url, .split, from: from)
-            } else if !splitOpen(url, beside: from) {
+            } else if !splitOpen(url, beside: from, replacingOther: true) {
                 // No pair to be had here: the empty tab that asked takes
                 // the place, else a tab of its own in front.
                 if let blank = active, blank.isBlank, blank.pin == nil { blank.go(to: url) } else { open(url, foreground: true, from: from) }

@@ -852,10 +852,16 @@ extension Browser {
     /// size there, unseen. Then that page is held and draws its edge in to
     /// its half, in Core Animation, uncovering the other; and once it has
     /// stopped it is given its new size, once.
-    func split(_ given: Tab, with page: Tab, leading: Bool = false, initialShare: CGFloat = 0.5) {
+    func split(_ given: Tab, with page: Tab, leading: Bool = false, initialShare: CGFloat = 0.5, replacingOther: Bool = false) {
         guard canCarry(given, beside: page) else { return }
         if let group = pair(of: page.id) {
-            appendPane(given, to: group, beside: page, leading: leading)
+            // Option has an unambiguous other half only in a visible pair.
+            // Add always grows the split, and a parked pane keeps its place.
+            if replacingOther, group.members.count == 2, group.resting.isEmpty {
+                replace(group.other(than: page.id), in: group, with: carried(given))
+            } else {
+                appendPane(given, to: group, beside: page, leading: leading)
+            }
             return
         }
         let other = carried(given)
@@ -1197,13 +1203,13 @@ extension Browser {
     /// Split View's field, given a tab already open: that tab beside the
     /// page, brought over first from another window, quietly, the page
     /// staying in front until the pair comes in.
-    func splitBeside(_ page: Tab, with tab: Tab) {
+    func splitBeside(_ page: Tab, with tab: Tab, replacingOther: Bool = false) {
         if !tabs.contains(where: { $0.id == tab.id }) {
             guard let owner = BrowserWindows.shared.owner(of: tab.id)?.browser,
                   BrowserWindows.shared.move(tab, from: owner, to: self, announce: false, selecting: false) else { return }
         }
         guard canCarry(tab, beside: page) else { return select(tab) }
-        split(tab, with: page)
+        split(tab, with: page, replacingOther: replacingOther)
     }
 
     // MARK: - ⌥-click on a tab
@@ -1225,9 +1231,8 @@ extension Browser {
 
     /// Where ⌥-click puts a tab: nowhere if it is the page in front; beside
     /// it; or, the page in front being half of a pair already, in place of
-    /// its other half, which stays a tab just after the pair. A pair holds
-    /// two, where Arc's split takes up to four. The other half itself is
-    /// only brought in front, as a plain click does.
+    /// its other half, which stays a tab just after the pair. Clicking
+    /// the other half itself brings it to the front.
     enum SplitClick: Equatable { case nothing, open, beside, instead(Tab.ID) }
 
     nonisolated static func splitClick(clicked: Tab.ID, current: Tab.ID?, partner: Tab.ID?) -> SplitClick {
@@ -1250,11 +1255,9 @@ extension Browser {
         case .beside:
             guard canCarry(tab, beside: current) else { return select(tab) }
             split(tab, with: current)
-        case .instead(let partner):
-            guard let both = pair(of: current.id), pair(of: tab.id) == nil, !tab.bench,
-                  !folderBook.theirs(tab), tab.address != nil else { return select(tab) }
-            _ = partner
-            split(tab, with: current)
+        case .instead:
+            guard canCarry(tab, beside: current) else { return select(tab) }
+            split(tab, with: current, replacingOther: true)
         }
     }
 
@@ -1270,39 +1273,22 @@ extension Browser {
         }
         if source.id != activeID { select(source) }
         let opened = open(url, foreground: false, from: source, linked: true)
-        if let both = pair(of: source.id) {
-            _ = both
-            split(opened, with: source)
-        } else {
-            split(opened, with: source)
-        }
+        split(opened, with: source, replacingOther: true)
     }
 
-    /// ⌥↩ or ⌥-click on a place in ⌘T's or ⌘L's field, as in Arc's
-    /// command bar: it opens beside the page in front, as ⌥-click on a link
-    /// does (`splitLink`); in a pair already, in place of the other half,
-    /// which stays a tab after the pair. False where no pair can be had:
-    /// no page, an empty tab, a window too narrow, a tab that can't split.
     /// Whether ⌥↩ in the field would put a place beside the page in
     /// front, for the row's actions in ⌘K's list to offer it.
     var splitsBeside: Bool {
         guard let page = active, !page.isBlank, splitFits, splitRefusal(page) == nil else { return false }
-        return pair(of: page.id) != nil || canHost(page)
+        return canHost(page)
     }
 
     @discardableResult
-    func splitOpen(_ url: URL, beside page: Tab?) -> Bool {
-        guard let page, !page.isBlank, splitFits, splitRefusal(page) == nil,
+    func splitOpen(_ url: URL, beside page: Tab?, replacingOther: Bool = false) -> Bool {
+        guard let page, !page.isBlank, splitFits, splitRefusal(page) == nil, canHost(page),
               tabs.contains(where: { $0 === page }) else { return false }
-        if let both = pair(of: page.id) {
-            let opened = open(url, foreground: false, from: page)
-            _ = both
-            split(opened, with: page)
-            return true
-        }
-        guard canHost(page) else { return false }
         let opened = open(url, foreground: false, from: page)
-        if canCarry(opened, beside: page) { split(opened, with: page) } else { select(opened) }
+        if canCarry(opened, beside: page) { split(opened, with: page, replacingOther: replacingOther) } else { select(opened) }
         return true
     }
 
@@ -1513,6 +1499,7 @@ extension Browser {
             row.insert(old, at: at + 2)
             var next = pair
             if first { next.first = tab.id } else { next.second = tab.id }
+            if let size = next.sizes?.removeValue(forKey: id) { next.sizes?[tab.id] = size }
             // The row and the pair set together: either alone, keepPairs
             // would put the other right by moving tabs about.
             splitBook.keeping = true

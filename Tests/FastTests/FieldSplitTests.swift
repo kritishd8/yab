@@ -78,6 +78,35 @@ struct FieldSplitTests {
         #expect(browser.tabs.count == 2 && !browser.fieldShowing)
     }
 
+    @Test func optionOnAnOpenTabReplacesTheLeftPaneAndKeepsItsWidth() throws {
+        let (browser, id) = window()
+        defer { forget(browser, id) }
+        let old = browser.open(url("old"), foreground: false)
+        let page = browser.open(url("page"), foreground: true)
+        let other = browser.open(url("other"), foreground: false)
+        browser.lay([old, page, other])
+        browser.pairs = [Pair(first: old.id, second: page.id, share: 0.4, name: "Work", sizes: [old.id: 0.8, page.id: 1.2])]
+        browser.newTab()
+        browser.take(Suggestion(key: other.label, title: "", url: other.address, kind: .open, tab: other.id), .split)
+        let pair = try #require(browser.pair(of: page.id))
+        #expect(pair.members == [other.id, page.id])
+        #expect(pair.name == "Work" && pair.sizes == [other.id: 0.8, page.id: 1.2])
+        #expect(browser.tabs.map(\.id) == [other.id, page.id, old.id])
+    }
+
+    @Test func addPickerStillAddsAThirdPane() throws {
+        let (browser, id) = window()
+        defer { forget(browser, id) }
+        let page = browser.open(url("page"), foreground: true)
+        let old = browser.open(url("old"), foreground: false)
+        browser.split(old, with: page)
+        browser.settleNow()
+        #expect(browser.splitOpen(url("added"), beside: page))
+        let pair = try #require(browser.pair(of: page.id))
+        #expect(pair.members.count == 3 && pair.contains(old.id))
+        #expect(browser.active?.address == url("added"))
+    }
+
     /// No room for a pair: a tab of its own in front, as Return would.
     @Test func tooNarrowOpensATab() async throws {
         let (browser, id) = window(width: 300)
