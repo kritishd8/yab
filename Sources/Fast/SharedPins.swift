@@ -300,6 +300,7 @@ enum SharedPins {
         var pin: String?
         var name: String?
         var customMark: String?
+        var note: String?
         var pair: PairMark?
 
         init(_ entry: Session.Entry) {
@@ -307,6 +308,7 @@ enum SharedPins {
             pin = entry.pin
             name = entry.name
             customMark = entry.customMark
+            note = entry.note
         }
     }
 
@@ -459,7 +461,9 @@ extension Browser {
         guard let url = URL(string: entry.url) else { return nil }
         let tab = Tab(id: Tab.returning(entry.id), configuration: Web.configuration(store: Spaces.store(for: Space.pinsID)), engine: entry.restoredEngine)
         prepare(tab)
-        tab.restore(url: url, title: entry.title)
+        if !takeNote(entry.note, at: url, into: tab) {
+            tab.restore(url: url, title: entry.title)
+        }
         tab.pin = entry.pin ?? Tab.monogram(for: url)
         tab.name = entry.name
         tab.customMark = entry.customMark
@@ -707,7 +711,8 @@ extension Browser {
                 if tab.name != entry.name { tab.name = entry.name }
                 if tab.customMark != entry.customMark { tab.customMark = entry.customMark }
                 tab.takeHome(entry)
-                if addresses, tab.asleep, tab.id != activeID, let url = URL(string: entry.url), tab.pending != url {
+                if let url = URL(string: entry.url), !takeNote(entry.note, at: url, into: tab),
+                   addresses, tab.asleep, tab.id != activeID, tab.pending != url {
                     tab.restore(url: url, title: entry.title)
                 }
                 next.append(tab)

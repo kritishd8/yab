@@ -280,6 +280,17 @@ extension Browser {
             alert.beginSheetModal(for: window, completionHandler: send)
         } else { send(alert.runModal()) }
     }
+    /// Receiving a row must not reload the editor for a metadata change
+    /// or replace edits still waiting for the session writer.
+    @discardableResult
+    func takeNote(_ text: String?, at url: URL, into tab: Tab) -> Bool {
+        guard NotePage.matches(url) else { return false }
+        if let text, tab.note?.shouldTakeShared(text) ?? true {
+            installNote(TabNote(text: text), on: tab)
+        }
+        return tab.note != nil
+    }
+
     /// Connect the editor to the tab's title and the session writer.
     func installNote(_ note: TabNote, on tab: Tab) {
         tab.installNote(note)

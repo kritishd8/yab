@@ -325,10 +325,7 @@ extension Browser {
     /// found among `nests` by id or made (a folder made opens or shuts as
     /// the list says; one already here is turned by `turnKept`).
     func takeKept(_ entry: Session.Entry, into tab: Tab, nests: inout [String: Nest]) {
-        if let url = URL(string: entry.url), NotePage.matches(url), let text = entry.note,
-           tab.note?.shouldTakeShared(text) ?? true {
-            installNote(TabNote(text: text), on: tab)
-        }
+        if let url = URL(string: entry.url) { takeNote(entry.note, at: url, into: tab) }
         if tab.pin != entry.pin { tab.pin = entry.pin }
         if tab.name != entry.name { tab.name = entry.name }
         if tab.customMark != entry.customMark { tab.customMark = entry.customMark }

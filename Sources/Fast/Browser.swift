@@ -3851,8 +3851,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let inList = !shared && listed(tab)
             if inList, mirrors, tab.keptKey == nil { tab.keptKey = UUID() }
             guard var entry = sessionEntry(tab, id: shared ? tab.everywhere ?? tab.id : inList ? KeptEverywhere.key(tab) : tab.id) else { return nil }
+            if let version = entry.note { tab.note?.sharedVersion = version }
             if inList {
-                if let version = entry.note { tab.note?.sharedVersion = version }
                 list.append(entry)
                 if mirrors { entry.shared = true }
             }
