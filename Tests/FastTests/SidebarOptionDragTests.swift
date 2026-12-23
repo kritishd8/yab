@@ -85,7 +85,7 @@ struct SidebarOptionDragTests {
         try withColumn { browser, page, window, tabs in
             let y = try #require(page.rowMiddle(tabs[0].id.uuidString))
             let start = CGPoint(x: 120, y: y)
-            let end = CGPoint(x: 120, y: y + ColumnLayout.step * 1.4)
+            let end = CGPoint(x: 120, y: y + ColumnLayout.step * 1.6)
             try mouse(.leftMouseDown, at: start, flags: .option, page: page, window: window)
             try mouse(.leftMouseDragged, at: end, flags: .option, page: page, window: window)
             let copy = try #require(browser.tabs.first { candidate in
@@ -97,6 +97,56 @@ struct SidebarOptionDragTests {
             #expect(browser.tabs.count == 4)
             #expect(browser.tabs.contains { $0 === tabs[0] } && browser.tabs.contains { $0 === copy })
             #expect(browser.activeID == copy.id)
+            #expect(browser.tabs.map(\.id) == [tabs[0], tabs[1], copy, tabs[2]].map(\.id))
+        }
+    }
+
+    @Test func keptDragCopyCanEnterSplitWithoutBeingCopiedAgain() throws {
+        try withColumn { browser, page, window, tabs in
+            tabs[0].kept = true
+            page.refresh(nil)
+            let y = try #require(page.rowMiddle(tabs[0].id.uuidString))
+            let start = CGPoint(x: 120, y: y)
+            let end = CGPoint(x: 120, y: y + 12)
+            try mouse(.leftMouseDown, at: start, flags: .option, page: page, window: window)
+            try mouse(.leftMouseDragged, at: end, flags: .option, page: page, window: window)
+            let copy = try #require(browser.tabs.first { $0.id == page.hand.dragging })
+            #expect(copy.kept)
+            page.hand.prepareCopyForSplit(copy)
+            #expect(!Browser.stays(copy))
+            browser.splitBook.place = CGRect(x: 0, y: 0, width: 1200, height: 800)
+            browser.split(copy, with: tabs[1])
+            #expect(browser.tabs.count == 4 && browser.pair(of: copy.id)?.contains(tabs[1].id) == true)
+            #expect(tabs[0].kept)
+            page.hand.breakSpaceCarry()
+        }
+    }
+
+    @Test func escapeReturnsHomeBeforeDiscardingCopy() throws {
+        try withColumn { browser, page, window, tabs in
+            let home = browser.spaceID
+            let away = Space(id: UUID(), name: "Option drag test", icon: "🧪", ownSignIns: false)
+            let saved = Store.settings.object(forKey: "spaces")
+            browser.prefs.usesSpaces = true
+            browser.spaces.append(away)
+            Spaces.sharing.insert(away.id)
+            browser.parked[away.id] = Parked(tabs: [], active: nil)
+            defer {
+                if browser.spaceID != home { browser.switchSpace(to: home) }
+                Spaces.sharing.remove(away.id)
+                Spaces.pageCounts[away.id] = nil
+                Store.settings.set(saved, forKey: "spaces")
+            }
+            let y = try #require(page.rowMiddle(tabs[0].id.uuidString))
+            let start = CGPoint(x: 120, y: y)
+            try mouse(.leftMouseDown, at: start, flags: .option, page: page, window: window)
+            try mouse(.leftMouseDragged, at: CGPoint(x: 120, y: y + 12), flags: .option, page: page, window: window)
+            let copyID = try #require(page.hand.dragging)
+            browser.switchSpace(to: away.id)
+            #expect(browser.spaceID == away.id)
+            page.hand.breakSpaceCarry()
+            #expect(browser.spaceID == home)
+            #expect(browser.tabs.map(\.id) == tabs.map(\.id) && !browser.tabs.contains { $0.id == copyID })
         }
     }
 
