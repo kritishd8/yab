@@ -338,18 +338,19 @@ extension Browser {
               !group.contains(pendingPane), !group.contains(flyingPane) else { return false }
         let panes = group.members.compactMap { tab(id: $0) }
         guard panes.count == group.members.count else { return false }
+        settleNow()
+        guard let index = pairs.firstIndex(where: { $0.members == group.members }) else { return false }
         for pane in panes {
             pane.carriedFrom = nil
             pane.carriedPage = nil
             pane.pairRest = false
             splitShots[pane.id] = nil
         }
-        separate(group)
-        if splitBook.pending != nil {
-            // An on-screen split normally commits on the next frame.
-            settleNow()
-            rememberSplit()
-        }
+        // A native action must finish the entire group before reporting success.
+        // The animated leave path can finish later or select a carried pin.
+        pairs.remove(at: index)
+        restage()
+        rememberSplit()
         return group.members.allSatisfy { pair(of: $0) == nil }
     }
 
@@ -874,13 +875,18 @@ extension Browser {
     /// size there, unseen. Then that page is held and draws its edge in to
     /// its half, in Core Animation, uncovering the other; and once it has
     /// stopped it is given its new size, once.
-    func split(_ given: Tab, with page: Tab, leading: Bool = false, initialShare: CGFloat = 0.5, replacingOther: Bool = false) {
+    func split(_ given: Tab, with page: Tab, leading: Bool = false, initialShare: CGFloat = 0.5, replacingOther: Bool = false, closingReplaced: Bool = false) {
         guard canCarry(given, beside: page) else { return }
         if let group = pair(of: page.id) {
             // Option has an unambiguous other half only in a visible pair.
             // Add always grows the split, and a parked pane keeps its place.
             if replacingOther, group.members.count == 2, group.resting.isEmpty {
-                replace(group.other(than: page.id), in: group, with: carried(given))
+                let id = group.other(than: page.id)
+                let old = tab(id: id)
+                let incoming = carried(given)
+                replace(id, in: group, with: incoming)
+                if closingReplaced, let old, pair(of: incoming.id)?.contains(page.id) == true,
+                   pair(of: old.id) == nil { close(old) }
             } else {
                 appendPane(given, to: group, beside: page, leading: leading)
             }
@@ -1225,13 +1231,13 @@ extension Browser {
     /// Split View's field, given a tab already open: that tab beside the
     /// page, brought over first from another window, quietly, the page
     /// staying in front until the pair comes in.
-    func splitBeside(_ page: Tab, with tab: Tab, replacingOther: Bool = false) {
+    func splitBeside(_ page: Tab, with tab: Tab, replacingOther: Bool = false, closingReplaced: Bool = false) {
         if !tabs.contains(where: { $0.id == tab.id }) {
             guard let owner = BrowserWindows.shared.owner(of: tab.id)?.browser,
                   BrowserWindows.shared.move(tab, from: owner, to: self, announce: false, selecting: false) else { return }
         }
         guard canCarry(tab, beside: page) else { return select(tab) }
-        split(tab, with: page, replacingOther: replacingOther)
+        split(tab, with: page, replacingOther: replacingOther, closingReplaced: closingReplaced)
     }
 
     // MARK: - ⌥-click on a tab
@@ -1264,10 +1270,9 @@ extension Browser {
         return clicked == partner ? .open : .instead(partner)
     }
 
-    /// ⌥-click on a tab's row. A pin, a kept tab or one in a folder of yours
-    /// stays where it is: a copy of its page goes in, as a drag does
-    /// (`carried`). Where no pair can be made, it opens as a click would.
-    func splitClick(_ tab: Tab) {
+    /// A sidebar Option-click adds a pane. The address field can instead
+    /// replace the other visible pane. Kept tabs are carried as copies.
+    func splitClick(_ tab: Tab, replacingOther: Bool = false, closingReplaced: Bool = false) {
         guard let current = active, splitFits, !Agents.shared.sealed(tab) else { return select(tab) }
         switch Self.splitClick(clicked: tab.id, current: current.id, partner: pair(of: current.id)?.other(than: current.id)) {
         case .nothing:
@@ -1279,7 +1284,7 @@ extension Browser {
             split(tab, with: current)
         case .instead:
             guard canCarry(tab, beside: current) else { return select(tab) }
-            split(tab, with: current, replacingOther: true)
+            split(tab, with: current, replacingOther: replacingOther, closingReplaced: closingReplaced)
         }
     }
 
@@ -1306,11 +1311,11 @@ extension Browser {
     }
 
     @discardableResult
-    func splitOpen(_ url: URL, beside page: Tab?, replacingOther: Bool = false) -> Bool {
+    func splitOpen(_ url: URL, beside page: Tab?, replacingOther: Bool = false, closingReplaced: Bool = false) -> Bool {
         guard let page, !page.isBlank, splitFits, splitRefusal(page) == nil, canHost(page),
               tabs.contains(where: { $0 === page }) else { return false }
         let opened = open(url, foreground: false, from: page)
-        if canCarry(opened, beside: page) { split(opened, with: page, replacingOther: replacingOther) } else { select(opened) }
+        if canCarry(opened, beside: page) { split(opened, with: page, replacingOther: replacingOther, closingReplaced: closingReplaced) } else { select(opened) }
         return true
     }
 

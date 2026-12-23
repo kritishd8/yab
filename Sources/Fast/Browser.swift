@@ -8314,7 +8314,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 dropScope()
                 typed = ""
                 picked = nil
-                if let here { splitClick(here) } else if let elsewhere { splitBeside(page, with: elsewhere, replacingOther: true) }
+                if let here { splitClick(here, replacingOther: true, closingReplaced: true) } else if let elsewhere { splitBeside(page, with: elsewhere, replacingOther: true, closingReplaced: true) }
                 return
             }
         }
@@ -9058,7 +9058,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // Split View's own field: as its Return.
             if asking == .split {
                 place(url, .split, from: from)
-            } else if !splitOpen(url, beside: from, replacingOther: true) {
+            } else if !splitOpen(url, beside: from, replacingOther: true, closingReplaced: true) {
                 // No pair to be had here: the empty tab that asked takes
                 // the place, else a tab of its own in front.
                 if let blank = active, blank.isBlank, blank.pin == nil { blank.go(to: url) } else { open(url, foreground: true, from: from) }
@@ -9106,7 +9106,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 // page or icon. Links inside the pinned page still navigate
                 // normally; only the command field takes this route.
                 if page.pin != nil { open(url, foreground: true, from: page) }
-                else { page.go(to: url) }
+                else if page.note != nil, let index = tabs.firstIndex(where: { $0 === page }) {
+                    // An address entered in this tab replaces its note just as
+                    // it replaces a web page. Keep the note in Recently Closed
+                    // so Undo Close can recover its full document.
+                    _ = remember(page, at: index)
+                    replaceBlank(page, with: url)
+                } else { page.go(to: url) }
             } else { open(url, foreground: true, from: source) }
         }
     }

@@ -30,6 +30,22 @@ struct SplitActionsReviewTests {
         }
     }
 
+    @Test func addressReplacesNoteInPlaceAndUndoRestoresIt() throws {
+        try withBrowser { browser in
+            let tab = try #require(browser.newNote(markdown: "# Important\n\n**Text**"))
+            browser.activeID = tab.id
+            browser.edit()
+            browser.typed = "https://example.com/destination"
+            browser.submit()
+            #expect(browser.active?.id == tab.id)
+            #expect(browser.active?.note == nil)
+            #expect(browser.active?.address == URL(string: "https://example.com/destination"))
+            #expect(browser.tabs.count == 1)
+            browser.reopen()
+            #expect(browser.active?.note?.text.contains("Important") == true)
+        }
+    }
+
     @Test func duplicateCopiesNoteInSingleAndGroupActions() throws {
         try withBrowser { browser in
             let note = try #require(browser.newNote(markdown: "First line\n\nSecond line"))

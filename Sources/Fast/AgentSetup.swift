@@ -340,6 +340,8 @@ enum AgentSetup {
     formatting, notes.capture for a sourced quote or link, and notes.replace only to replace all
     content. Split details include member and parked tab IDs. Use split.open, split.add,
     split.park, split.restore, split.rename, split.reorder, split.resize or split.close as needed.
+    To unsplit a whole group, use native_apply with split.close once on any member ID.
+    It separates every member, including parked panes. Verify the resulting split state.
     Read routines in native_context. Use routine.set to edit, pause or resume a routine and
     routine.delete to delete one. Both routines.create and routines.run require confirmation.
     Check each action's schema and result.
