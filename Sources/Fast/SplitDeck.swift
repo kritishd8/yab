@@ -1500,6 +1500,7 @@ final class SplitPaneFlight {
     private var minimizingFlight = false
     private weak var window: NSWindow?
     private var fallbackRail: CGRect = .zero
+    private weak var groupDoorAnchor: NSView?
 
     /// Geometry can arrive after the user presses Minimize or Restore.
     /// Keep a reserved lane even before the shelf's geometry callback runs.
@@ -1507,13 +1508,14 @@ final class SplitPaneFlight {
         if let previous = self.window, previous !== window {
             rail = .zero
             shelf = .zero
+            groupDoorAnchor = nil
             cards = [:]
         }
         self.window = window
         if let content = window?.contentView {
-            fallbackRail = CGRect(x: Metrics.rim, y: band + 6,
-                                  width: max(0, content.bounds.width - 2 * Metrics.rim - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
-                                  height: 26)
+            fallbackRail = CGRect(x: MinimizedSplitShelf.margin, y: band + MinimizedSplitShelf.margin,
+                                  width: max(0, content.bounds.width - 2 * MinimizedSplitShelf.margin - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
+                                  height: MinimizedSplitShelf.cardHeight)
         } else {
             fallbackRail = .zero
         }
@@ -1681,6 +1683,23 @@ final class SplitPaneFlight {
         shelf = frame
     }
 
+    /// The group chip floats over the split pages. Keep the pane click
+    /// monitor from treating a hit on the chip as a click on the page below.
+    func groupDoor(_ anchor: NSView?) {
+        groupDoorAnchor = anchor
+    }
+
+    func shieldsGroupDoorClick(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard let anchor = groupDoorAnchor, anchor.window === window,
+              anchor.bounds.width > 0, anchor.bounds.height > 0,
+              let content = window.contentView else { return false }
+        let chip = anchor.convert(anchor.bounds, to: content)
+        let click = content.convert(event.locationInWindow, from: nil)
+        return chip
+            .insetBy(dx: -1, dy: -1)
+            .contains(click)
+    }
+
     /// The reserved preview lane, measured from the window's top edge even
     /// when the shelf is not yet on screen. Add has its own fixed slot.
     func shelfRail(_ frame: CGRect) {
@@ -1702,6 +1721,7 @@ final class SplitPaneFlight {
 
     func clearShelf() {
         shelf = .zero
+        groupDoorAnchor = nil
         order = []
         cards = [:]
     }

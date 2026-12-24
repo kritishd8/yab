@@ -21,6 +21,7 @@ struct SplitMenu: View {
         }
         Button("Separate All Tabs", mark: "yab.split.slash") { separate() }
         Button("Rename Split…", mark: "pencil") { browser.beginSplitEdit(pair) }
+        ChangeIconItem(target: .split(pair.first), mark: "face.smiling")
         Divider()
         Button("Tab Options") {}.disabled(true)
         ForEach(halves, id: \.id) { half in

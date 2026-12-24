@@ -2206,13 +2206,12 @@ final class Browser: NSObject, ObservableObject, Relaying {
 
     func splitTitle(_ pair: Pair) -> String {
         if let name = pair.name, !name.isEmpty { return name }
-        return pair.visible.compactMap { tab(id: $0) }.map { tab in
-            if let short = ShortNames.shared.name(for: tab, inSplit: true) { return short }
-            if tab.name == nil, let host = tab.address?.host() {
-                return MarkdownLink.title(tab.rowLabel, host: host)
-            }
-            return tab.rowLabel
-        }.joined(separator: " · ")
+        guard let tab = tab(id: pair.visible.first ?? pair.first) else { return "Split" }
+        if let short = ShortNames.shared.name(for: tab, inSplit: true) { return short }
+        if tab.name == nil, let host = tab.address?.host() {
+            return MarkdownLink.title(tab.rowLabel, host: host)
+        }
+        return tab.rowLabel
     }
 
     func beginSplitEdit(_ pair: Pair) {
@@ -2854,6 +2853,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         var parked: [Int] = []
         var sizes: [Int: CGFloat]? = nil
         var name: String? = nil
+        var customMark: String? = nil
     }
 
     struct Ghost: Identifiable, Equatable {
@@ -3876,6 +3876,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                                 minimized: pair.minimized.flatMap { written[$0] },
                                 more: (pair.more ?? []).compactMap { written[$0] },
                                 parked: (pair.parked ?? []).compactMap { written[$0] }, name: pair.name,
+                                customMark: pair.customMark,
                                 sizes: pair.sizes.map { sizes in
                                     Dictionary(uniqueKeysWithValues: sizes.compactMap { id, size in
                                         written[id].map { ($0, Double(size)) }
@@ -5132,7 +5133,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                                        Dictionary(uniqueKeysWithValues: sizes.compactMap { id, size in
                                            positions[id].map { ($0, size) }
                                        })
-                                   }, name: pair.name)
+                                   }, name: pair.name, customMark: pair.customMark)
             for id in pair.members { closedPairs[id] = saved }
         }
         var nowhere = false
@@ -5501,6 +5502,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                                       minimized: saved.minimized.flatMap { restored[$0] },
                                       more: saved.more.compactMap { restored[$0] },
                                       parked: saved.parked.compactMap { restored[$0] }, name: saved.name,
+                                      customMark: saved.customMark,
                                       sizes: saved.sizes.map { sizes in
                                           Dictionary(uniqueKeysWithValues: sizes.compactMap { index, size in
                                               restored[index].map { ($0, size) }

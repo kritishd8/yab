@@ -3313,10 +3313,13 @@ struct PinSquare: View {
         let markSide = min(16, scale * 16 / 34)
         Group {
             if mate != nil, !editing {
-                SplitRowMarks(tabs: browser.pinMembers(of: tab), glyph: glyph, expanded: hovering, dimSleeping: false)
+                SplitRowMarks(tabs: browser.pinMembers(of: tab), glyph: glyph,
+                              customMark: browser.pinPair(of: tab.id)?.customMark,
+                              expanded: hovering, dimSleeping: false)
                     .frame(width: width, height: 26, alignment: .center)
             } else if let mate, !editing {
-                PinPairMarks(first: tab, second: mate, glyph: glyph, size: markSide, room: width)
+                PinPairMarks(first: tab, second: mate, glyph: glyph, size: markSide,
+                             customMark: browser.pinPair(of: tab.id)?.customMark, room: width)
             } else if editing {
                 PinField(browser: browser, tab: tab)
             } else {
@@ -3401,6 +3404,7 @@ struct PinPairMarks: View {
     let size: CGFloat
     /// The cell's full width: each mark is centered in its own half.
     /// Narrow cells also shrink the marks to keep them inside.
+    var customMark: String? = nil
     var room: CGFloat = .infinity
     @Environment(\.tone) private var tone
 
@@ -3423,17 +3427,26 @@ struct PinPairMarks: View {
 
     var body: some View {
         let fit = Self.fit(size, in: room)
-        HStack(spacing: 0) {
-            mark(first, fit.side)
-                .frame(maxWidth: .infinity)
-            mark(second, fit.side)
-                .frame(maxWidth: .infinity)
+        Group {
+            if let customMark {
+                let iconSide = room.isFinite ? min(size, max(8, room - 2 * Self.inset)) : size
+                Mark(icon: CustomMarks.image(customMark), letter: first.monogram, size: iconSide)
+            } else {
+                HStack(spacing: 0) {
+                    mark(first, fit.side)
+                        .frame(maxWidth: .infinity)
+                    mark(second, fit.side)
+                        .frame(maxWidth: .infinity)
+                }
+            }
         }
-        .frame(width: room.isFinite ? room : fit.width)
+        .frame(width: room.isFinite ? room : fit.width, height: size)
         .overlay {
-            Rectangle()
-                .fill(Palette.ink.opacity(0.16)) // design: the hairline between a pinned pair's marks, as drawn in the concept
-                .frame(width: 1, height: size)
+            if customMark == nil {
+                Rectangle()
+                    .fill(Palette.ink.opacity(0.16)) // design: the hairline between a pinned pair's marks, as drawn in the concept
+                    .frame(width: 1, height: size)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(first.rowLabel) and \(second.rowLabel)")
@@ -3477,6 +3490,11 @@ struct PairRow: View {
 
     var body: some View {
         let group = browser.pair(of: first.id)
+        let groupIconAnchor = group.flatMap { pair -> Pair? in
+            let shelfOwns = browser.pair(of: browser.activeID)?.first == pair.first
+                && (browser.splitAddAtTop || !browser.minimizedPanes.isEmpty)
+            return shelfOwns ? nil : pair
+        }
         let members = (group?.members ?? [first.id, second.id]).compactMap { browser.tab(id: $0) }
         let visibleTabs = members.filter { group?.resting.contains($0.id) != true }
         let visible = visibleTabs.first ?? first
@@ -3486,7 +3504,7 @@ struct PairRow: View {
         let pointed = hovering && !lifted
         GeometryReader { _ in
             HStack(spacing: 8) {
-                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, expanded: on,
+                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, customMark: group?.customMark, expanded: on,
                               dimSleeping: browser.storedSplit(of: first.id) == nil)
                 if browser.editingSplit == first.id {
                     TabAddressField(browser: browser, tab: first.id)
@@ -3539,6 +3557,7 @@ struct PairRow: View {
         .steadyMenu(actions: true) {
             TabMenu(browser: browser, tab: visible, close: { browser.shut(members) })
         }
+        .splitGroupIconPicker(groupIconAnchor, in: browser)
         .transition(.asymmetric(insertion: .identity, removal: .opacity.combined(with: .scale(scale: 0.96))))
     }
     private func splitTitle(_ tabs: [Tab]) -> String {
@@ -3558,32 +3577,40 @@ struct PairRow: View {
 struct SplitRowMarks: View {
     let tabs: [Tab]
     let glyph: Glyph
+    var customMark: String? = nil
     let expanded: Bool
     var dimSleeping = true
+    var maxMarks: Int? = 3
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let cards = Array(tabs.prefix(3))
+        let cards = maxMarks.map { Array(tabs.prefix($0)) } ?? tabs
         let spread: CGFloat = expanded ? 9 : 4.5
         ZStack(alignment: .leading) {
-            ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
-                Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil,
-                     letter: tab.monogram, size: 15, dim: dimSleeping && tab.asleep)
+            if let customMark {
+                Mark(icon: CustomMarks.image(customMark), letter: cards.first?.monogram ?? "S", size: 15)
                     .frame(width: 21, height: 21)
-                    .background { // design: fixed size favicon tile, no card padding
-                        RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: fixed size favicon tile
-                            .fill(Palette.ground) // design: fixed size favicon tile
-                            .overlay {
-                                RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: favicon tile edge
-                                    .strokeBorder(Palette.ink.opacity(0.13), lineWidth: 0.75)
-                            }
-                    }
-                    .rotationEffect(.degrees(-5 + Double(index) * (expanded ? 11 : 7)))
-                    .offset(x: 2 + CGFloat(index) * spread, y: CGFloat(index) * 0.5)
-                    .zIndex(Double(cards.count - index))
+            } else {
+                ForEach(Array(cards.enumerated()), id: \.element.id) { index, tab in
+                    Mark(icon: (glyph == .icons || tab.customMark != nil) ? tab.displayIcon : nil,
+                         letter: tab.monogram, size: 15, dim: dimSleeping && tab.asleep)
+                        .frame(width: 21, height: 21)
+                        .background { // design: fixed size favicon tile, no card padding
+                            RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: fixed size favicon tile
+                                .fill(Palette.ground) // design: fixed size favicon tile
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: Radius.small, style: .continuous) // design: favicon tile edge
+                                        .strokeBorder(Palette.ink.opacity(0.13), lineWidth: 0.75)
+                                }
+                        }
+                        .rotationEffect(.degrees(-5 + Double(index) * (expanded ? 11 : 7)))
+                        .offset(x: 2 + CGFloat(index) * spread, y: CGFloat(index) * 0.5)
+                        .zIndex(Double(cards.count - index))
+                }
             }
         }
-        .frame(width: cards.isEmpty ? 0 : 25 + CGFloat(max(0, cards.count - 1)) * spread, height: 26, alignment: .leading)
+        .frame(width: customMark != nil ? 25 : cards.isEmpty ? 0 : 25 + CGFloat(max(0, cards.count - 1)) * spread,
+               height: 26, alignment: .leading)
         .animation(reduceMotion ? nil : Motion.settle, value: expanded)
         .accessibilityHidden(true)
     }
@@ -4851,6 +4878,7 @@ struct Carried: View {
     /// The other half, for a pair row carried up into the pins or a pinned
     /// pair's square: folded, both marks, as the square wears them.
     var mate: Tab? = nil
+    var customMark: String? = nil
     @ObservedObject var prefs: Preferences
     let folded: Bool
     let size: CGSize
@@ -4880,7 +4908,9 @@ struct Carried: View {
             if folded {
                 Group {
                     if let mate {
-                        PinPairMarks(first: tab, second: mate, glyph: prefs.glyph, size: min(16, side * 16 / 34), room: size.width)
+                        PinPairMarks(first: tab, second: mate, glyph: prefs.glyph,
+                                     size: min(16, side * 16 / 34),
+                                     customMark: customMark, room: size.width)
                     } else if prefs.glyph == .icons || tab.customMark != nil, let icon = tab.displayIcon {
                         Mark(icon: icon, letter: tab.pin ?? tab.monogram, size: min(16, side * 16 / 34))
                     } else {

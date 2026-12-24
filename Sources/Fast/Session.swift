@@ -85,6 +85,7 @@ enum Session {
         var more: [Int]? = nil
         var parked: [Int]? = nil
         var name: String? = nil
+        var customMark: String? = nil
         var sizes: [Int: Double]? = nil
 
         /// Carry the whole split along when a window's tab indices change.
@@ -102,7 +103,7 @@ enum Session {
             }
             return Pair(first: members[0], second: members[1], share: share, minimized: minimum,
                         more: members.count > 2 ? Array(members.dropFirst(2)) : nil,
-                        parked: shelf.isEmpty ? nil : shelf, name: name, sizes: widths)
+                        parked: shelf.isEmpty ? nil : shelf, name: name, customMark: customMark, sizes: widths)
         }
     }
 

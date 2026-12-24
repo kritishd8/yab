@@ -317,6 +317,8 @@ enum SharedPins {
         var second: String?
         var more: [String?]
         var share: Double
+        var name: String?
+        var customMark: String?
         var sizes: [Double]?
     }
 
@@ -329,6 +331,7 @@ enum SharedPins {
             guard members.allSatisfy({ entries.indices.contains($0) }) else { continue }
             let mark = PairMark(first: entries[pair.first].id, second: entries[pair.second].id,
                                 more: (pair.more ?? []).map { entries[$0].id }, share: pair.share,
+                                name: pair.name, customMark: pair.customMark,
                                 sizes: pair.sizes.map { sizes in members.map { sizes[$0] ?? 1 } })
             for member in members { marks[member].pair = mark }
         }

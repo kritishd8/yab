@@ -1034,14 +1034,17 @@ struct ContentView: View {
                             Color.clear.frame(height: 1)
                                 .globalFrame(true) { [book = browser.splitBook] frame in
                                     book.paneFlight.shelfRail(CGRect(
-                                        x: frame.minX + Metrics.rim, y: frame.maxY + 6,
-                                        width: max(0, frame.width - 2 * Metrics.rim - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
-                                        height: 26
+                                        x: frame.minX + MinimizedSplitShelf.margin, y: frame.maxY + MinimizedSplitShelf.margin,
+                                        width: max(0, frame.width - 2 * MinimizedSplitShelf.margin - SplitAddDoor.topWidth - SplitAddDoor.shelfGap),
+                                        height: MinimizedSplitShelf.cardHeight
                                     ))
                                 }
                         }
                     if browser.splitAddAtTop || !browser.minimizedPanes.isEmpty {
                         HStack(spacing: SplitAddDoor.shelfGap) {
+                            if let pair = browser.pair(of: browser.activeID) {
+                                SplitGroupDoor(browser: browser, pair: pair)
+                            }
                             Spacer(minLength: 0)
                             ScrollViewReader { scroll in
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1054,7 +1057,7 @@ struct ContentView: View {
                                         }
                                         if browser.parkingRoom {
                                             Color.clear
-                                                .frame(width: MinimizedSplitShelf.previewWidth, height: 26)
+                                                .frame(width: MinimizedSplitShelf.previewWidth, height: MinimizedSplitShelf.cardHeight)
                                                 .id("split-parking-slot")
                                                 .accessibilityHidden(true)
                                         }
@@ -1062,7 +1065,7 @@ struct ContentView: View {
                                 }
                                 .defaultScrollAnchor(.trailing)
                                 .defaultScrollAnchor(.trailing, for: .alignment)
-                                .frame(height: 26)
+                                .frame(height: MinimizedSplitShelf.cardHeight)
                                 .globalFrame(true) { [book = browser.splitBook] frame in
                                     book.paneFlight.shelfArea(frame)
                                 }
@@ -1079,8 +1082,8 @@ struct ContentView: View {
                                 SplitAddDoor(browser: browser, tab: tab, inBand: true, atTop: true)
                             }
                         }
-                        .padding(.horizontal, Metrics.rim)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, MinimizedSplitShelf.margin)
+                        .padding(.vertical, MinimizedSplitShelf.margin)
                         .frame(height: MinimizedSplitShelf.height)
                         .transition(.opacity)
                     }

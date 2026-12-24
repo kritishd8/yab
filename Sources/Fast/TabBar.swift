@@ -2472,6 +2472,12 @@ private struct TabPill: View, Equatable {
             && a.hangs == b.hangs && a.pictured == b.pictured
     }
     private var pinned: Bool { (asPin ?? (tab.pin != nil)) && !editing }
+    private var splitIconPair: Pair? {
+        guard !browser.prefs.sidebar, let pair = browser.pair(of: tab.id), pair.first == tab.id else { return nil }
+        let shelfOwns = browser.pair(of: browser.activeID)?.first == pair.first
+            && (browser.splitAddAtTop || !browser.minimizedPanes.isEmpty)
+        return shelfOwns ? nil : pair
+    }
     /// Kept, and gone on from the page it was kept at (PinnedHome.swift).
     private var away: Bool { !editing && !pinned && tab.awayFromHome }
     /// Too narrow for a title: the site's mark alone, the title in the
@@ -2494,7 +2500,9 @@ private struct TabPill: View, Equatable {
                     if editingPin {
                         PinField(browser: browser, tab: tab)
                     } else if pinMembers.count > 1, tab.everywhere != nil {
-                        SplitRowMarks(tabs: pinMembers, glyph: glyph, expanded: hovering, dimSleeping: false)
+                        SplitRowMarks(tabs: pinMembers, glyph: glyph,
+                                      customMark: browser.pinPair(of: tab.id)?.customMark,
+                                      expanded: hovering, dimSleeping: false)
                             .scaleEffect(0.72)
                             .frame(width: span, height: 16)
                             .padding(.vertical, Density.current.tabPad)
@@ -2570,6 +2578,7 @@ private struct TabPill: View, Equatable {
         .steadyMenu(actions: true) { TabMenu(browser: browser, tab: tab, close: close) }
         .iconPicker(tab, in: browser)
         .splitMateIconPicker(browser.pinMate(of: tab), in: browser)
+        .splitGroupIconPicker(splitIconPair, in: browser)
         .animation(Motion.glide, value: editing)
         .animation(Motion.glide, value: tab.pin)
         .onChange(of: refusals) { _, _ in

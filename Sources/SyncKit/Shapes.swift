@@ -319,6 +319,7 @@ public struct SyncPair: Equatable, Sendable, Identifiable {
     public var minimized: String?
     public var parked: [String] = []
     public var name: String?
+    public var customMark: String?
     public var sizes: [String: Double] = [:]
     public var members: [String] { [first, second] + more }
     public var id: String { "\(first)|\(second)" }
@@ -340,6 +341,7 @@ public struct SyncPair: Equatable, Sendable, Identifiable {
             panes.contains($0) && resting.count < panes.count - 1 && resting.insert($0).inserted
         }
         name = record["name"]?.string
+        customMark = record["customMark"]?.string
         sizes = (record["sizes"]?.object ?? [:]).compactMapValues(\.number).filter {
             panes.contains($0.key) && $0.value.isFinite && $0.value > 0
         }
@@ -351,6 +353,7 @@ public struct SyncPair: Equatable, Sendable, Identifiable {
         if let minimized { out["minimized"] = .string(minimized) }
         if !parked.isEmpty { out["parked"] = .array(parked.map(Value.string)) }
         if let name { out["name"] = .string(name) }
+        if let customMark { out["customMark"] = .string(customMark) }
         if !sizes.isEmpty { out["sizes"] = .object(sizes.mapValues(Value.number)) }
         return out
     }

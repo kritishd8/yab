@@ -56,6 +56,8 @@ struct Pair: Equatable, Codable {
     var parked: [Tab.ID]? = nil
     /// An optional name for the group, independent of its tabs' names.
     var name: String? = nil
+    /// An optional icon for the group, independent of its tabs' site icons.
+    var customMark: String? = nil
     /// Relative widths by pane, retained when a pane is parked or reordered.
     var sizes: [Tab.ID: CGFloat]? = nil
 
@@ -142,7 +144,7 @@ struct Pair: Equatable, Codable {
             let parked = (kept.parked ?? []).compactMap { made[$0] }.filter { ids.contains($0) && $0 != minimized }
             return Pair(first: ids[0], second: ids[1], share: min(most, max(least, CGFloat(kept.share))),
                         minimized: minimized, more: ids.count > 2 ? Array(ids.dropFirst(2)) : nil,
-                        parked: parked.isEmpty ? nil : parked, name: kept.name,
+                        parked: parked.isEmpty ? nil : parked, name: kept.name, customMark: kept.customMark,
                         sizes: kept.sizes.map { Dictionary(uniqueKeysWithValues: $0.compactMap { index, size in
                             guard let id = made[index], ids.contains(id), size.isFinite, size > 0 else { return nil }
                             return (id, CGFloat(size))
@@ -360,6 +362,12 @@ extension Browser {
         pairs[index].name = clean?.isEmpty == false ? clean : nil
         rememberSplit()
         return true
+    }
+
+    func setSplitMark(containing id: Tab.ID, to mark: String?) {
+        guard let index = pairs.firstIndex(where: { $0.contains(id) }) else { return }
+        pairs[index].customMark = mark
+        rememberSplit()
     }
 
     /// The pane parked above the current page, if its pair is in front.
@@ -1846,6 +1854,7 @@ extension Browser {
     /// over the page, is its own business, wherever it stands.
     private func clicked(_ event: NSEvent) {
         guard splitShown, let window = event.window, window === Links.window,
+              !splitBook.paneFlight.shieldsGroupDoorClick(event, in: window),
               let content = window.contentView,
               let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)) else { return }
         var view: NSView? = hit
@@ -2051,9 +2060,11 @@ extension View {
 /// A parked pane lives above the page, not over it. Its picture is captured
 /// once when it is put down; the tab itself remains in the pair in the column.
 struct MinimizedSplitShelf: View {
-    static let height: CGFloat = 26 + 2 * 6
+    static let cardHeight: CGFloat = 30
+    static let margin: CGFloat = Backdrop.inset
+    static let height: CGFloat = cardHeight + 2 * margin
     static let previewWidth: CGFloat = 80
-    static let spacing: CGFloat = 8
+    static let spacing: CGFloat = margin
     let browser: Browser
     @ObservedObject var tab: Tab
     @State private var hovering = false
@@ -2069,7 +2080,7 @@ struct MinimizedSplitShelf: View {
                         Image(nsImage: image)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: Self.previewWidth, height: 26, alignment: .top)
+                            .frame(width: Self.previewWidth, height: Self.cardHeight, alignment: .top)
                             .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                     } else if let note = tab.note {
@@ -2094,7 +2105,7 @@ struct MinimizedSplitShelf: View {
                     .background(Palette.ground, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
                     .offset(x: -4, y: -4)
                 }
-                .frame(width: Self.previewWidth, height: 26)
+                .frame(width: Self.previewWidth, height: Self.cardHeight)
                 .overlay {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                         .strokeBorder(Palette.ink.opacity(hovering ? 0.3 : 0.15), lineWidth: 1)

@@ -503,6 +503,7 @@ enum SyncShapes {
                 value.minimized = pair.minimized.flatMap(tabID)
                 value.parked = (pair.parked ?? []).compactMap(tabID)
                 value.name = pair.name
+                value.customMark = pair.customMark
                 for (index, id) in zip(indices, ids) {
                     if let size = pair.sizes?[index], size.isFinite, size > 0 { value.sizes[id] = size }
                 }
@@ -657,7 +658,8 @@ enum SyncShapes {
                                 minimized: pair.minimized.flatMap { at[$0] },
                                 more: pair.more.isEmpty ? nil : pair.more.compactMap { at[$0] },
                                 parked: pair.parked.isEmpty ? nil : pair.parked.compactMap { at[$0] },
-                                name: pair.name, sizes: sizes.isEmpty ? nil : sizes)
+                                name: pair.name, customMark: pair.customMark,
+                                sizes: sizes.isEmpty ? nil : sizes)
         }
         let placed = front.flatMap { $0 < 0 ? $0 : active.flatMap { at[$0] } }
         return Session.Shape(tabs: entries, front: placed, pairs: splits.isEmpty ? nil : splits)
