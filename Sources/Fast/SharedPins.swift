@@ -317,6 +317,7 @@ enum SharedPins {
         var second: String?
         var more: [String?]
         var share: Double
+        var sizes: [Double]?
     }
 
     /// Pair membership and its divider are shared metadata too. A pair can
@@ -327,7 +328,8 @@ enum SharedPins {
             let members = [pair.first, pair.second] + (pair.more ?? [])
             guard members.allSatisfy({ entries.indices.contains($0) }) else { continue }
             let mark = PairMark(first: entries[pair.first].id, second: entries[pair.second].id,
-                                more: (pair.more ?? []).map { entries[$0].id }, share: pair.share)
+                                more: (pair.more ?? []).map { entries[$0].id }, share: pair.share,
+                                sizes: pair.sizes.map { sizes in members.map { sizes[$0] ?? 1 } })
             for member in members { marks[member].pair = mark }
         }
         return marks
@@ -517,8 +519,13 @@ extension Browser {
         var row = back
         row.tabs = shared + back.tabs.filter { tab in !stray.contains { $0 === tab } }
         let ids = Set(row.tabs.map(\.id))
-        let paired = Set(back.pairs.flatMap { [$0.first, $0.second] })
-        row.pairs = back.pairs + sharedPairs.filter { ids.contains($0.first) && ids.contains($0.second) && !paired.contains($0.first) && !paired.contains($0.second) }
+        var paired = Set(back.pairs.flatMap(\.members))
+        let joined = sharedPairs.filter { pair in
+            guard pair.members.allSatisfy({ ids.contains($0) && !paired.contains($0) }) else { return false }
+            paired.formUnion(pair.members)
+            return true
+        }
+        row.pairs = back.pairs + joined
         if let at = back.sharedFront, front == nil || !row.tabs.contains(where: { $0.id == front }), shared.indices.contains(at) {
             front = shared[at].id
         }
@@ -733,9 +740,9 @@ extension Browser {
         let pairedIDs = Set(restored.flatMap(\.members))
         // Replace the shared pins' pairs, including an explicit separation;
         // leave this window's other splits alone.
-        let retained = pairs.filter {
-            !(sharedIDs.contains($0.first) && sharedIDs.contains($0.second))
-                && !pairedIDs.contains($0.first) && !pairedIDs.contains($0.second)
+        let retained = pairs.filter { pair in
+            !pair.members.allSatisfy { sharedIDs.contains($0) }
+                && pair.members.allSatisfy { !pairedIDs.contains($0) }
         }
         // Gone elsewhere: closed here, but a call or an agent's work in one
         // stays, a tab of the row it is in.
@@ -753,9 +760,9 @@ extension Browser {
             pairs = retained + restored
         } else {
             let here = Set(tabs.map(\.id))
-            pairs = retained + restored.filter { here.contains($0.first) && here.contains($0.second) }
+            pairs = retained + restored.filter { $0.members.allSatisfy(here.contains) }
             parked[Space.pinsID] = Parked(tabs: next.filter { tab in !tabs.contains { $0 === tab } }, active: nil,
-                                         pairs: restored.filter { !here.contains($0.first) || !here.contains($0.second) }, order: next.map(\.id))
+                                         pairs: restored.filter { !$0.members.allSatisfy(here.contains) }, order: next.map(\.id))
         }
         writeSession(now: true)
     }

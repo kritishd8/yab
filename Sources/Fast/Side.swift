@@ -2865,7 +2865,8 @@ struct PagedSpace: View, Equatable {
             // them down.
             let all = row.tabs + travelling
             // A pinned pair is one square (PinPairs.swift).
-            let tucked = Set(row.pairs.filter { pair in all.contains { $0.id == pair.first && $0.pin != nil } && all.contains { $0.id == pair.second && $0.pin != nil } }.map(\.second))
+            let pinIDs = Set(all.filter { $0.pin != nil }.map(\.id))
+            let tucked = Set(row.pairs.filter { $0.members.allSatisfy(pinIDs.contains) }.flatMap { $0.members.dropFirst() })
             let pins = all.filter { $0.pin != nil && !tucked.contains($0.id) }
             let loose = all.filter { $0.pin == nil }
             // Plated as this space will be, not as the one on screen is.
@@ -3311,7 +3312,7 @@ struct PinSquare: View {
         let _ = SpacePager.touched()
         let markSide = min(16, scale * 16 / 34)
         Group {
-            if mate != nil, tab.everywhere != nil, !editing {
+            if mate != nil, !editing {
                 SplitRowMarks(tabs: browser.pinMembers(of: tab), glyph: glyph, expanded: hovering, dimSleeping: false)
                     .frame(width: width, height: 26, alignment: .center)
             } else if let mate, !editing {

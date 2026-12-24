@@ -46,7 +46,7 @@ struct SplitMenu: View {
         }
         Divider()
         Button("Archive Item", mark: "yab.tabs.x") {
-            if pinned { browser.closeStoredSplit(pair) } else { browser.shut(halves) }
+            browser.shut(halves, byKey: true)
         }.shortcut(.closeTab)
         Button("Archive Tabs Below", mark: "yab.tabs.down") { browser.closeAfter(halves) }
             .shortcut(.closeAfter)

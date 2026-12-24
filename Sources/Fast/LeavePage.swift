@@ -116,6 +116,14 @@ enum Leaving {
         guard web.responds(to: trySelector) else { return heard(true) }
         typealias Try = @convention(c) (AnyObject, Selector) -> Bool
         let tryClose = unsafeBitCast(web.method(for: trySelector), to: Try.self)
+        // _tryClose can also deliver webViewDidClose after returning true.
+        // That callback belongs to this preflight, not to a page-initiated
+        // close. Otherwise it unpins and removes individual panes while a
+        // pinned split is being put down as a group.
+        preflightAsked.insert(id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            _ = preflightAsked.remove(id)
+        }
         if tryClose(web, trySelector) { return heard(true) }
         let wait = Wait(heard)
         waits[id] = wait
@@ -178,13 +186,17 @@ enum Leaving {
     /// asked for an engine switch answers late past `patience` and must not
     /// close its tab for it.
     static func closed(_ web: WKWebView) -> Bool {
-        guard waits[ObjectIdentifier(web)] != nil else { return switchAsked.contains(ObjectIdentifier(web)) }
+        guard waits[ObjectIdentifier(web)] != nil else {
+            let id = ObjectIdentifier(web)
+            return preflightAsked.contains(id) || switchAsked.contains(id)
+        }
         finish(web, true)
         return true
     }
 
     /// Pages asked for an engine switch, for a while after their answer.
     private static var switchAsked = Set<ObjectIdentifier>()
+    private static var preflightAsked = Set<ObjectIdentifier>()
 
     /// May this page be replaced by the other engine? Asks and never closes.
     /// `each` can't be used for a Chromium page: its batch commits the close.

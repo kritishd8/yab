@@ -182,17 +182,37 @@ extension Browser {
         let requested = inMail ? group.filter { !MailPage.isMail($0.pending ?? $0.address) } : group
         // A pinned split is one square, including its parked panes. Closing
         // it with the keyboard puts down the whole square, not just its front.
-        let pinned = byKey && requested.count == 1 ? storedSplit(of: requested[0].id) : nil
-        let group = pinned.map { pair in pair.members.compactMap { tab(id: $0) } } ?? requested
-        guard !group.isEmpty else { return }
-        func finish() {
-            guard let pinned else { return closeAsking(group) }
-            Leaving.each(group) { [weak self] leave in
-                guard leave, let self, let current = self.storedSplit(of: pinned.first),
-                      Set(current.members) == Set(pinned.members) else { return }
-                self.closeStoredSplit(current)
-            }
+        // ⌘W belongs to the page in front. A gathered selection can contain
+        // only some of a larger split (or put another selected tab first),
+        // but it must never make a stored split close pane by pane. Expand
+        // the focused stored split first, then retain any other selected tabs.
+        let focusedStored = byKey && requested.contains(where: { $0.id == activeID })
+            ? activeID.flatMap { storedSplit(of: $0) } : nil
+        // A kept split can have a pane whose kept bit is missing. ⌘W still
+        // targets the split row as a whole, like its sidebar minus control;
+        // otherwise that pane alone falls through to Browser.close(_ tab:).
+        let focusedKeptSplit = byKey && requested.contains(where: { $0.id == activeID })
+            ? activeID.flatMap { id -> Pair? in
+                guard let pair = pair(of: id),
+                      pair.members.allSatisfy({ tab(id: $0)?.pin == nil }),
+                      pair.members.contains(where: { tab(id: $0)?.kept == true }) else { return nil }
+                return pair
+            } : nil
+        let selectedStored = requested.first.flatMap { storedSplit(of: $0.id) }.flatMap { pair -> Pair? in
+            let ids = Set(requested.map(\.id))
+            return (byKey && requested.count == 1 || ids == Set(pair.members)) &&
+                requested.allSatisfy { pair.contains($0.id) } ? pair : nil
         }
+        let stored = focusedStored ?? focusedKeptSplit ?? selectedStored
+        let group = stored.map { pair in
+            let ids = Set(requested.map(\.id)).union(pair.members)
+            return tabs.filter { ids.contains($0.id) }
+        } ?? requested
+        guard !group.isEmpty else { return }
+        // Put retained tabs down through the same batch close used by kept
+        // tabs. Closing each pane separately changes the split under the
+        // remaining panes; the batch preserves the group and its membership.
+        func finish() { closeAsking(group) }
         let calling = Set(group.filter(\.onCall).map(\.id))
         // A page holding something typed asks first (LeavePage.swift).
         guard !calling.isEmpty else { return finish() }
@@ -207,7 +227,9 @@ extension Browser {
                     mark: "phone.down", keys: caps, stay: Calls.again)
     }
 
-    func shut(_ tab: Tab) { shut([tab]) }
+    func shut(_ tab: Tab) {
+        shut([tab], byKey: storedSplit(of: tab.id) != nil)
+    }
 
     // MARK: - the microphone
 

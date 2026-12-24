@@ -266,8 +266,17 @@ extension Browser {
     /// as a pin is, the other takes the width, and the square keeps both.
     /// False when `tab` is no half of a pinned pair on screen.
     func putDownPinHalf(_ tab: Tab) -> Bool {
-        guard tab.pin != nil, let pair = pinPair(of: tab.id), stagePair == pair, let other = partner(of: tab), !other.pairRest else {
+        guard tab.pin != nil, let pair = pinPair(of: tab.id), stagePair == pair,
+              pair.visible.contains(tab.id), let other = partner(of: tab), !other.pairRest else {
             return false
+        }
+        if pair.members.count > 2 {
+            // A stored split is one pin, just like a kept split. The
+            // per-tab close path must not park panes one at a time here:
+            // a parked pane is still part of the pin even when only two
+            // panes are visible, and must go through the group close too.
+            closeStoredSplit(pair)
+            return true
         }
         leave(pair, keeping: other.id) { [self] in
             // The other half in front however the leaving ends, cut short
@@ -281,26 +290,11 @@ extension Browser {
         return true
     }
 
-    /// Put down every page of a stored split while retaining its saved row.
+    /// A stored split uses the same batch close as a kept split.
     func closeStoredSplit(_ pair: Pair) {
         let members = pair.members.compactMap { tab(id: $0) }
         guard members.count == pair.members.count else { return }
-        settleNow()
-        let front = members.first { $0.id == activeID }
-        // The one not in front first, so the one in front is a pin alone
-        // when it is put down, and ⌘W's landing is had.
-        for tab in members where tab !== front {
-            tab.pairRest = tab.pin != nil
-            tab.rest(closing: true)
-            if tab.awayFromHome { tab.sendHome() }
-        }
-        if let front {
-            restage()
-            close(front)
-            front.pairRest = front.pin != nil
-        } else {
-            writeSession(now: true)
-        }
+        shut(members, byKey: true)
     }
 
     /// The pairs pinned as one among `pins`, from the row on screen and

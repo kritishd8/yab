@@ -436,7 +436,8 @@ enum ColumnLayout {
         let folders = browser.folderBook
         let all = row.tabs + travelling
         // A pinned pair is one cell (PinPairs.swift).
-        let tucked = Set(row.pairs.filter { pair in all.contains { $0.id == pair.first && $0.pin != nil } && all.contains { $0.id == pair.second && $0.pin != nil } }.map(\.second))
+        let pinIDs = Set(all.filter { $0.pin != nil }.map(\.id))
+        let tucked = Set(row.pairs.filter { $0.members.allSatisfy(pinIDs.contains) }.flatMap { $0.members.dropFirst() })
         let pins = all.filter { $0.pin != nil && !tucked.contains($0.id) }
         let loose = all.filter { $0.pin == nil }
         let empty = folders.empties(in: space.id)

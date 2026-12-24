@@ -125,7 +125,7 @@ private struct FileItems: View {
         Button(DocumentPiP.owning(NSApp.keyWindow) != nil ? "Close Window" : selected.several ? "Close \(selected.chosenCount) Tabs" : "Close Tab") {
             if DocumentPiP.closeKeyWindow() { return }
             if let key = NSApp.keyWindow, windows.browser(for: key) == nil { key.performClose(nil); return }
-            selected.shut(selected.chosen)
+            selected.shut(selected.chosen, byKey: true)
         }
             .shortcut(.closeTab)
         Button("Close Window") {

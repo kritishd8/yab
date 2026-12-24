@@ -2034,6 +2034,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
     func pin(_ tab: Tab, apart: Bool = false) -> Tab? {
         if startsArranging { return arranging { pin(tab, apart: apart) } }
         guard !Agents.shared.sealed(tab), !blank else { return nil }
+        // Pinning a split row has the same scope as keeping one: every
+        // pane travels with the row, including panes on the shelf.
+        if !apart, tab.pin == nil, let group = pair(of: tab.id) {
+            // Never fall back to pinning a copy of one pane. That leaves the
+            // split on the old tabs and the pin with incomplete membership.
+            guard canPinPair(group) else { return nil }
+            pinPair(group)
+            return tab
+        }
         // A half of a pair, as Arc does: the split stays on screen, the
         // half in it now the pin's copy, and the pin is a square of its own
         // on the same page, never in the pair, so a pin shared with every
@@ -5096,6 +5105,21 @@ final class Browser: NSObject, ObservableObject, Relaying {
             return
         }
         let going = Set(group.map(\.id))
+        // A complete kept split closes as one stored row. Keep every member
+        // with it if an older or partial state left a pane's kept bit unset;
+        // the per-tab close loop below would otherwise close that pane while
+        // putting the rest of the split down.
+        for pair in pairs where pair.members.count > 2 && pair.members.allSatisfy(going.contains) {
+            let members = pair.members.compactMap { id in tabs.first { $0.id == id } }
+            guard members.count == pair.members.count,
+                  members.allSatisfy({ $0.pin == nil }),
+                  let keeper = members.first(where: \.kept) else { continue }
+            let nest = keeper.nest
+            for member in members {
+                member.kept = true
+                member.nest = nest
+            }
+        }
         let positions = Dictionary(uniqueKeysWithValues: tabs.enumerated().map { ($0.element.id, $0.offset) })
         var closedPairs: [Tab.ID: ClosedPair] = [:]
         for pair in pairs where pair.members.allSatisfy({ going.contains($0) }) {
@@ -5278,10 +5302,25 @@ final class Browser: NSObject, ObservableObject, Relaying {
     func pin(_ group: [Tab], at index: Int? = nil) {
         if startsArranging { return arranging { pin(group, at: index) } }
         guard !blank else { return }
-        // A half of a pair stays in it, a square on its page pinned for it
-        // (`pin(_ tab:)`).
-        let pinning = group.filter { $0.pin == nil && !$0.isBlank && !Agents.shared.sealed($0) }
-            .map { pair(of: $0.id) == nil ? $0 : pinStandIn(for: $0) ?? $0 }
+        // A complete split is one pin. Pinning its tabs individually makes
+        // copies of the panes and leaves the live split attached to the old
+        // tabs. Use the same operation as dragging the split to the pins.
+        let selected = Set(group.map(\.id))
+        if let first = group.first, let pair = pair(of: first.id),
+           selected.isSubset(of: Set(pair.members)), canPinPair(pair) {
+            pinPair(pair, cell: index.map { pinCell(forRow: $0) })
+            return
+        }
+        // A selection can contain a split alongside other tabs. Pin each
+        // entire split first, once, just as keeping a split retains all of
+        // its panes. Do not turn its panes into separate pin copies.
+        var handled = Set<Tab.ID>()
+        for tab in group where !handled.contains(tab.id) {
+            guard let split = pair(of: tab.id) else { continue }
+            handled.formUnion(split.members)
+            if canPinPair(split) { pinPair(split, cell: index.map { pinCell(forRow: $0) }) }
+        }
+        let pinning = group.filter { !handled.contains($0.id) && $0.pin == nil && !$0.isBlank && !Agents.shared.sealed($0) }
         guard !pinning.isEmpty else { return }
         let ids = Set(pinning.map(\.id))
         if !pairs.isEmpty { pairs.removeAll { ids.contains($0.first) || ids.contains($0.second) } }
@@ -9591,6 +9630,15 @@ extension Browser {
     func pageClosed(_ page: any PageHandle) {
         guard let tab = tab(owning: page) else { return }
         if closePeekTab(tab) { return }
+        // A page-close callback can arrive after another pane has already
+        // cleared its pin. Keep a larger pinned split intact even during
+        // that partial state, so later callbacks cannot peel it down to two.
+        if let pair = pair(of: tab.id), pair.members.count > 2,
+           pair.members.contains(where: { self.tab(id: $0)?.pin != nil }) {
+            if tab.pin == nil { tab.pin = tab.monogram }
+            close(tab)
+            return
+        }
         // Back to whoever opened it, so you land where you started the sign-in
         // rather than wherever the row happens to put you.
         if !tab.bench || tab.id == activeID, let home = self.tab(id: tab.opener) {

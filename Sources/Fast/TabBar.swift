@@ -729,9 +729,10 @@ struct TabBar: View {
     private func aheadPins(_ pins: [Tab]) -> some View {
         ForEach(Array(pins.enumerated()), id: \.element.id) { index, tab in
             let lift = aheadHeld == tab.id || aheadResting == tab.id
-            TabPill(browser: browser, prefs: browser.prefs, tab: tab, live: tab.id == browser.activeID,
+            let live = browser.pinPair(of: tab.id)?.contains(browser.activeID) ?? (tab.id == browser.activeID)
+            TabPill(browser: browser, prefs: browser.prefs, tab: tab, live: live,
                     width: Metrics.pinWidth, room: Self.fieldRoom, lifted: lift,
-                    hangs: tab.id == browser.activeID && hangs, close: { browser.shut(tab) })
+                    hangs: live && hangs, close: { browser.shut(tab) })
                 .equatable()
                 .shadow(color: .black.opacity(lift ? 0.14 : 0), radius: lift ? 12 : 0, y: lift ? 4 : 0) // design: the held tab's lift, as the run's
                 .offset(x: aheadShift(tab, index: index))
@@ -3153,7 +3154,7 @@ struct TabMenu: View {
         Button(tab.kept ? "Close and Keep" : "Close", mark: tab.kept ? "xmark" : "yab.tab.x", action: close).shortcut(.closeTab)
         // Both halves of the split at once.
         if let pair = browser.pair(of: tab.id) {
-            Button("Close Split", mark: "yab.tabs.x") { browser.close([pair.first, pair.second].compactMap { browser.tab(id: $0) }) }
+            Button("Close Split", mark: "yab.tabs.x") { browser.shut(pair.members.compactMap { browser.tab(id: $0) }, byKey: true) }
         }
         Button("Close Other Tabs", mark: "broom") { browser.closeOthers(but: [tab]) }
             .shortcut(.closeOthers).disabled(browser.tabs.count < 2)
