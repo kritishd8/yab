@@ -5311,31 +5311,45 @@ final class Browser: NSObject, ObservableObject, Relaying {
             pinPair(pair, cell: index.map { pinCell(forRow: $0) })
             return
         }
-        // A selection can contain a split alongside other tabs. Pin each
-        // entire split first, once, just as keeping a split retains all of
-        // its panes. Do not turn its panes into separate pin copies.
+        // Pin the selected tabs in their current row order. A split is one
+        // cell, but all of its members travel together in the row.
         var handled = Set<Tab.ID>()
-        for tab in group where !handled.contains(tab.id) {
-            guard let split = pair(of: tab.id) else { continue }
+        var components: [[Tab]] = []
+        let ordered = tabs.filter { selected.contains($0.id) }
+            + group.filter { tab in !tabs.contains(where: { $0.id == tab.id }) }
+        for tab in ordered where !handled.contains(tab.id) {
+            guard let split = pair(of: tab.id) else {
+                guard tab.pin == nil, !tab.isBlank, !Agents.shared.sealed(tab) else { continue }
+                handled.insert(tab.id)
+                components.append([tab])
+                continue
+            }
             handled.formUnion(split.members)
-            if canPinPair(split) { pinPair(split, cell: index.map { pinCell(forRow: $0) }) }
+            guard canPinPair(split) else { continue }
+            let members = split.members.compactMap { self.tab(id: $0) }
+            if members.count == split.members.count { components.append(members) }
         }
-        let pinning = group.filter { !handled.contains($0.id) && $0.pin == nil && !$0.isBlank && !Agents.shared.sealed($0) }
-        guard !pinning.isEmpty else { return }
-        let ids = Set(pinning.map(\.id))
-        if !pairs.isEmpty { pairs.removeAll { ids.contains($0.first) || ids.contains($0.second) } }
-        let shared = showsShared(spaceID)
-        for tab in pinning {
-            if tab.agent != nil { folderBook.keep(tab) }
-            tab.pin = tab.monogram
-            tab.kept = false
-            tab.nest = nil
-            if shared, Browser.sharable(tab) { tab.everywhere = tab.id }
+        guard !components.isEmpty else { return }
+        var insertion = index
+        for component in components {
+            if component.count > 1, let split = pair(of: component[0].id) {
+                pinPair(split, cell: insertion.map { pinCell(forRow: $0) })
+                if let current = insertion { insertion = current + component.count }
+            } else if let tab = component.first {
+                let ids: Set<Tab.ID> = [tab.id]
+                if !pairs.isEmpty { pairs.removeAll { $0.members.contains(tab.id) } }
+                if tab.agent != nil { folderBook.keep(tab) }
+                tab.pin = tab.monogram
+                tab.kept = false
+                tab.nest = nil
+                if showsShared(spaceID), Browser.sharable(tab) { tab.everywhere = tab.id }
+                var pins = tabs.filter { $0.pin != nil && !ids.contains($0.id) }
+                pins.insert(tab, at: min(max(0, insertion ?? pins.count), pins.count))
+                tabs = pins + tabs.filter { $0.pin == nil }
+                writeSession(now: true)
+                if let current = insertion { insertion = current + 1 }
+            }
         }
-        var pins = tabs.filter { $0.pin != nil && !ids.contains($0.id) }
-        pins.insert(contentsOf: pinning, at: min(max(0, index ?? pins.count), pins.count))
-        tabs = pins + tabs.filter { $0.pin == nil }
-        writeSession(now: true)
     }
 
     /// Back to the head of the loose tabs, in the order they stood.

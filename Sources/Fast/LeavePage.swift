@@ -107,7 +107,7 @@ enum Leaving {
 
     /// The page asked whether it may go, `heard` with the answer: true at
     /// once for a page with nothing to say, later for one that asks.
-    static func ask(_ web: WKWebView, heard: @escaping (Bool) -> Void) {
+    static func ask(_ web: WKWebView, preflighted: (() -> Void)? = nil, heard: @escaping (Bool) -> Void) {
         let id = ObjectIdentifier(web)
         if let wait = waits[id] {
             wait.heard.append(heard)
@@ -121,10 +121,11 @@ enum Leaving {
         // close. Otherwise it unpins and removes individual panes while a
         // pinned split is being put down as a group.
         preflightAsked.insert(id)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            _ = preflightAsked.remove(id)
+        if tryClose(web, trySelector) {
+            preflighted?()
+            return heard(true)
         }
-        if tryClose(web, trySelector) { return heard(true) }
+        preflightAsked.remove(id)
         let wait = Wait(heard)
         waits[id] = wait
         let timer = Timer(timeInterval: patience, repeats: false) { [weak web] _ in
@@ -162,20 +163,26 @@ enum Leaving {
         guard !pages.isEmpty else { return done(true) }
         var left = pages.count
         var over = false
+        var preflighted = Set<ObjectIdentifier>()
         for web in pages {
-            ask(web) { leave in
+            ask(web, preflighted: { preflighted.insert(ObjectIdentifier(web)) }) { leave in
                 guard !over else { return }
                 if !leave {
                     over = true
                     // The rest stay as well, and nobody is asked about them.
                     for other in pages { waits[ObjectIdentifier(other)]?.dropped = true }
                     done(false)
+                    for id in preflighted { preflightAsked.remove(id) }
                     return
                 }
                 left -= 1
                 if left == 0 {
                     over = true
                     done(true)
+                    // The batch callback commits or abandons this exact
+                    // close check. Any synchronous WebKit close callback
+                    // has already consumed its marker by this point.
+                    for id in preflighted { preflightAsked.remove(id) }
                 }
             }
         }
@@ -188,7 +195,7 @@ enum Leaving {
     static func closed(_ web: WKWebView) -> Bool {
         guard waits[ObjectIdentifier(web)] != nil else {
             let id = ObjectIdentifier(web)
-            return preflightAsked.contains(id) || switchAsked.contains(id)
+            return preflightAsked.remove(id) != nil || switchAsked.contains(id)
         }
         finish(web, true)
         return true
@@ -206,6 +213,7 @@ enum Leaving {
         guard let web = tab.webKitOnly("WebKit unload prompts", build: false) else { return .leave }
         let id = ObjectIdentifier(web)
         switchAsked.insert(id)
+        defer { preflightAsked.remove(id) }
         let leave = await withCheckedContinuation { done in
             ask(web) { done.resume(returning: $0) }
         }

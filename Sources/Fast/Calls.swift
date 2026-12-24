@@ -193,7 +193,7 @@ extension Browser {
         // otherwise that pane alone falls through to Browser.close(_ tab:).
         let focusedKeptSplit = byKey && requested.contains(where: { $0.id == activeID })
             ? activeID.flatMap { id -> Pair? in
-                guard let pair = pair(of: id),
+                guard let pair = pair(of: id), pair.members.count > 2,
                       pair.members.allSatisfy({ tab(id: $0)?.pin == nil }),
                       pair.members.contains(where: { tab(id: $0)?.kept == true }) else { return nil }
                 return pair

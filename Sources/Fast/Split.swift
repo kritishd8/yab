@@ -1556,6 +1556,20 @@ extension Browser {
             leaveSplit(id)
         case .close:
             if let sheet = tab.routineSheet { Routines.shared.cancelDraft(sheet.routine.id) }
+            closeSplitPane(id)
+        }
+    }
+
+    /// The split pane's × closes only that tab, including when the split is
+    /// pinned or kept. ⌘W uses the group close path separately.
+    private func closeSplitPane(_ id: Tab.ID) {
+        guard let tab = tab(id: id), pair(of: id) != nil else { return }
+        splitHint.leaving = nil
+        detachPane(id)
+        if tab.pin != nil { unpin(tab) }
+        if tab.kept {
+            discard([tab], rekept: true)
+        } else {
             close(tab)
         }
     }
@@ -1563,19 +1577,11 @@ extension Browser {
     /// Separate a pane without closing its tab.
     func leaveSplit(_ id: Tab.ID) {
         guard let pair = pair(of: id) else { return }
+        splitHint.leaving = nil
         if pair.members.count > 2 {
-            splitHint.leaving = nil
             detachPane(id)
             return
         }
-        // A half of a pinned pair: put down, the square keeps both
-        // (PinPairs.swift).
-        if pinPair(of: id) != nil, let half = tab(id: id) {
-            splitHint.leaving = nil
-            if !putDownPinHalf(half) { close(half) }
-            return
-        }
-        splitHint.leaving = nil
         separate(pair, keeping: pair.other(than: id))
     }
 
