@@ -3476,10 +3476,10 @@ struct PairRow: View {
     /// yet (PagedSpace) has no stage of its own to ask.
     var shown: Bool? = nil
     @State private var hoverState = RowLocalState(false)
-    /// Kept apart from the browser's selection transaction: sidebar marks
-    /// still fan when a split becomes active, even if that transaction has
-    /// animations disabled for the rest of the row.
-    @State private var markExpansion: Bool?
+    /// The sidebar cell is an AppKit-hosted SwiftUI view. Keep the fan's
+    /// presentation state here so focus and hover changes get the same
+    /// explicit spring as a pinned mark, even when the host rebinds a row.
+    @State private var fanExpansion: Bool?
     /// The column's word in the AppKit column (SideRow's `columnPointed`).
     @Environment(\.columnPointed) private var columnPointed
     private var hovering: Bool {
@@ -3505,11 +3505,13 @@ struct PairRow: View {
         let members = (group?.members ?? [first.id, second.id]).compactMap { browser.tab(id: $0) }
         let visibleTabs = members.filter { group?.resting.contains($0.id) != true }
         let visible = visibleTabs.first ?? first
-        let minimized = group?.resting.first
-        let on = shown ?? (browser.stagePair?.contains(first.id) == true
-            || (minimized != nil && group?.contains(browser.activeID) == true))
+        // The stage pair can linger while a tab switch is being settled.
+        // The sidebar fan follows the focused tab itself, like a pinned
+        // split's `live` state, and contracts as soon as focus leaves it.
+        let on = shown ?? (group?.contains(browser.activeID) == true)
         let pointed = hovering && !lifted
-        let marksExpanded = markExpansion ?? (on || pointed)
+        let fanTarget = on || pointed
+        let marksExpanded = fanExpansion ?? fanTarget
         GeometryReader { _ in
             HStack(spacing: 8) {
                 SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, customMark: group?.customMark, expanded: marksExpanded,
@@ -3533,7 +3535,7 @@ struct PairRow: View {
                         .frame(width: RowPlate.column.side, height: Self.chipHeight)
                 }
             }
-            .animation(reduceMotion ? nil : Motion.settle, value: on)
+            .animation(reduceMotion ? nil : Motion.settle, value: on || pointed)
             .padding(.horizontal, Self.inset + 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -3566,12 +3568,12 @@ struct PairRow: View {
                 SplitPointerHoverArea { hovering = $0 }
             }
         }
-        .onChange(of: on || pointed) { _, expanded in
-            withAnimation(reduceMotion ? nil : Motion.settle) {
-                markExpansion = expanded
-            }
+        .onChange(of: fanTarget, initial: true) { _, expanded in
+            guard fanExpansion != expanded else { return }
+            guard fanExpansion != nil, !reduceMotion else { fanExpansion = expanded; return }
+            withAnimation(Motion.settle) { fanExpansion = expanded }
         }
-        .onChange(of: first.id) { _, _ in markExpansion = on || pointed }
+        .onChange(of: first.id) { _, _ in fanExpansion = fanTarget }
         .onChange(of: lifted) { _, held in if held { hovering = false; browser.glance.drop() } }
         // Between and round the chips too: the menu of the half pressed in,
         // the tab's own with the split's lines (TabMenu).
