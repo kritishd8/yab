@@ -3315,7 +3315,7 @@ struct PinSquare: View {
             if mate != nil, !editing {
                 SplitRowMarks(tabs: browser.pinMembers(of: tab), glyph: glyph,
                               customMark: browser.pinPair(of: tab.id)?.customMark,
-                              expanded: hovering, dimSleeping: false)
+                              expanded: live || hovering, dimSleeping: false)
                     .frame(width: width, height: 26, alignment: .center)
             } else if let mate, !editing {
                 PinPairMarks(first: tab, second: mate, glyph: glyph, size: markSide,
@@ -3380,9 +3380,12 @@ struct PinSquare: View {
             if tab.pin != nil, !hosted { sky.lay(id, $0) }
         }
         .onTapGesture { browser.tapTab(tab) }
-        .onHover { hovering = $0; browser.glance.hover(tab.id, $0) }
+        // AppKit tracking keeps the hover state correct when SwiftUI's
+        // hover callback is swallowed by an overlapping sidebar layer.
+        .background(SplitPointerHoverArea { hovering = $0; browser.glance.hover(tab.id, $0) })
         // On a space's page sliding in, lit if it will be under the pointer.
         .modifier(SlidePointed(hovering: $hovering))
+        .onDisappear { hovering = false; browser.glance.hover(tab.id, false) }
         .onChange(of: lifted) { _, held in if held { browser.glance.drop() } }
         .steadyMenu(actions: true) { TabMenu(browser: browser, tab: tab, close: { browser.shut(tab) }) }
         .iconPicker(tab, in: browser)
@@ -3555,12 +3558,20 @@ struct PairRow: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: SideBar.radius, style: .continuous))
-        .modifier(RowHover(on: columnPointed == nil) { hovering = $0 })
+        // The AppKit column supplies the authoritative row hover when it
+        // hosts this row. Elsewhere, use an explicit tracking area so a
+        // missed SwiftUI mouse-exit cannot leave the fan open.
+        .background {
+            if columnPointed == nil {
+                SplitPointerHoverArea { hovering = $0 }
+            }
+        }
         .onChange(of: on || pointed) { _, expanded in
             withAnimation(reduceMotion ? nil : Motion.settle) {
                 markExpansion = expanded
             }
         }
+        .onChange(of: first.id) { _, _ in markExpansion = on || pointed }
         .onChange(of: lifted) { _, held in if held { hovering = false; browser.glance.drop() } }
         // Between and round the chips too: the menu of the half pressed in,
         // the tab's own with the split's lines (TabMenu).
