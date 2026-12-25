@@ -673,7 +673,7 @@ extension Browser {
     /// Keep from a tab's menu: no longer kept, and closed as today's tabs
     /// close. With `rekept` (a tab's menu, Remove Folder and its tabs),
     /// ⌘Z or ⌘⇧T brings them back kept, in the folder they were in.
-    func discard(_ group: [Tab], rekept: Bool = false) {
+    func discard(_ group: [Tab], rekept: Bool = false, splitMembers: [Tab.ID]? = nil) {
         let going = group.filter(\.kept)
         guard !going.isEmpty else { return }
         let kept = tabs.filter(\.kept)
@@ -686,7 +686,7 @@ extension Browser {
             tab.nest = nil
         }
         folderBook.refresh()
-        close(going)
+        close(going, splitMembers: splitMembers)
         // Those that left no ghost (a private page's) leave nothing here.
         unkept = unkept.filter { id, _ in tabs.contains { $0.id == id } }
         unkeptAt = unkeptAt.filter { id, _ in tabs.contains { $0.id == id } }

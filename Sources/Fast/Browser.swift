@@ -2882,6 +2882,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
         var note: String? = nil
         /// The split these two tabs shared when closed together.
         var split: ClosedPair? = nil
+        /// Tabs that shared this split when the ghost was closed. Kept on
+        /// individual pane closes so the live group's Add menu can offer
+        /// only its own recently closed tabs.
+        var splitMembers: [Tab.ID]? = nil
 
         var label: String { title.isEmpty ? Address.pretty(url) : title }
 
@@ -2918,6 +2922,16 @@ final class Browser: NSObject, ObservableObject, Relaying {
             }
         }
         return lines
+    }
+
+    /// Recently closed panes that belonged to the split containing this tab.
+    /// A two-pane split can dissolve when one pane closes, so the remaining
+    /// tab's captured membership still anchors its Recents list.
+    func recentlyClosedSplitTabs(connectedTo id: Tab.ID) -> [Ghost] {
+        let members = Set(pair(of: id)?.members ?? [id])
+        return ghosts.reversed().filter { ghost in
+            ghost.splitMembers?.contains(where: members.contains) == true
+        }
     }
 
     /// The folder a batch of ghosts was, all of it: two or more tabs, each
@@ -4617,7 +4631,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// ⌘W, or the cross on the tab. Closing the last one leaves the field
     /// on the window's own ground; ⌘W with no tab in front closes the
     /// window.
-    func close(_ tab: Tab) {
+    func close(_ tab: Tab, splitMembers: [Tab.ID]? = nil) {
         // The tab it lands on next takes no page from another window.
         BrowserWindows.handingOff += 1
         defer { BrowserWindows.handingOff -= 1 }
@@ -4636,13 +4650,14 @@ final class Browser: NSObject, ObservableObject, Relaying {
         }
         // A pair still coming apart finishes first: ⌘W twice.
         settleNow()
+        let closedSplitMembers = splitMembers ?? pair(of: tab.id)?.members
         // The other half a pin's copy: the pair goes whole, the copy with it
         // (`dropCarried`), and you land on the pin, on that same page.
         if tab.pin == nil, !tab.kept, let pair = pair(of: tab.id), let other = partner(of: tab),
            let home = carriedHome(other) {
             pairs.removeAll { $0 == pair }
             if activeID == tab.id || activeID == other.id { select(home) }
-            return close(tab)
+            return close(tab, splitMembers: closedSplitMembers)
         }
         // The tab in front closed while a switch away from it waits for the
         // next page's first frame: that switch lands first, and this one
@@ -4761,7 +4776,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         if let group = pair(of: tab.id), group.members.count > 2 {
             removePane(tab.id, from: group)
             if let index = tabs.firstIndex(where: { $0.id == tab.id }) {
-                remember(tab, at: index)
+                remember(tab, at: index, splitMembers: closedSplitMembers)
                 tab.close()
                 tabs.removeAll { $0.id == tab.id }
             }
@@ -4773,7 +4788,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         if let pair = pair(of: tab.id), stagePair == pair, let other = partner(of: tab) {
             leave(pair, keeping: other.id) { [self] in
                 guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-                remember(tab, at: index)
+                remember(tab, at: index, splitMembers: closedSplitMembers)
                 tab.close()
                 // Closing the page can run the page's own close handlers and
                 // another tab's with them, so the row may have shifted:
@@ -4821,7 +4836,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
             // (⌘⇧T), and the field stands on the window's own ground:
             // Escape hides the field; another ⌘W closes the empty window.
             guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-            remember(tab, at: index)
+            remember(tab, at: index, splitMembers: closedSplitMembers)
             tab.close()
             tabs.removeAll { $0.id == tab.id }
             activeID = nil
@@ -4852,7 +4867,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
         }
         // Page callbacks above may have changed its place in the row.
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        remember(tab, at: index)
+        remember(tab, at: index, splitMembers: closedSplitMembers)
         marks?.begin("teardown")
         tab.close()
         marks?.end("teardown")
@@ -5098,11 +5113,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// own work closes them itself, one by one, as it ends.
     /// `batch`: the batch's id, given by one who brings it back itself
     /// (tabs.close), a single tab included.
-    func close(_ group: [Tab], batch given: UUID? = nil) {
+    func close(_ group: [Tab], batch given: UUID? = nil, splitMembers: [Tab.ID]? = nil) {
         let agents = Agents.shared
         let group = group.filter { !agents.sealed($0) }
         guard group.count > 1 || (given != nil && !group.isEmpty) else {
-            if let tab = group.first { close(tab) }
+            if let tab = group.first { close(tab, splitMembers: splitMembers) }
             return
         }
         let going = Set(group.map(\.id))
@@ -5123,6 +5138,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
         }
         let positions = Dictionary(uniqueKeysWithValues: tabs.enumerated().map { ($0.element.id, $0.offset) })
         var closedPairs: [Tab.ID: ClosedPair] = [:]
+        var closedSplitMembers: [Tab.ID: [Tab.ID]] = [:]
+        for pair in pairs {
+            for id in pair.members where going.contains(id) { closedSplitMembers[id] = pair.members }
+        }
+        if let splitMembers {
+            for id in going { closedSplitMembers[id] = splitMembers }
+        }
         for pair in pairs where pair.members.allSatisfy({ going.contains($0) }) {
             guard let first = positions[pair.first], let second = positions[pair.second] else { continue }
             let saved = ClosedPair(first: first, second: second, share: pair.share,
@@ -5175,7 +5197,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
             let left = unkept.removeValue(forKey: tab.id)
             if !tab.shy, !agents.sealed(tab), let url = tab.address, !MailPage.isMail(url) {
                 gone.append(Ghost(url: url, title: tab.title, index: index, batch: batch, nest: left ?? tab.nest.flatMap { $0.today ? $0 : nil }, kept: left != nil,
-                                  keptAt: keptAt, history: tab.history, note: tab.note?.saved, split: closedPairs[tab.id]))
+                                  keptAt: keptAt, history: tab.history, note: tab.note?.saved, split: closedPairs[tab.id],
+                                  splitMembers: closedSplitMembers[tab.id]))
             }
             tab.close()
             row.remove(at: index)
@@ -5648,7 +5671,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
 
     /// The tab's place in Recently Closed, its id for taking it back out.
     @discardableResult
-    private func remember(_ tab: Tab, at index: Int, batch: UUID? = nil) -> UUID? {
+    private func remember(_ tab: Tab, at index: Int, batch: UUID? = nil, splitMembers: [Tab.ID]? = nil) -> UUID? {
         // A private tab leaves nothing behind, Recently Closed and ⌘⇧T included;
         // nor does a sealed folder's, whose pages were never yours to see.
         let keptAt = unkeptAt.removeValue(forKey: tab.id)
@@ -5656,7 +5679,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
         guard !tab.shy, !Agents.shared.sealed(tab), let url = tab.address,
               !MailPage.isMail(url) else { return nil }
         let nest = left ?? tab.nest.flatMap { $0.today ? $0 : nil }
-        let ghost = Ghost(url: url, title: tab.title, index: index, batch: batch, nest: nest, kept: left != nil, keptAt: keptAt, history: tab.history, note: tab.note?.saved)
+        let ghost = Ghost(url: url, title: tab.title, index: index, batch: batch, nest: nest, kept: left != nil, keptAt: keptAt, history: tab.history, note: tab.note?.saved,
+                          splitMembers: splitMembers ?? pair(of: tab.id)?.members)
         // Its last frame, for ⇧⌘T to show the page at once, as Arc does,
         // rather than white till it draws again: the last few closed only.
         PageStills.shared.rehome(tab.id, to: ghost.id)

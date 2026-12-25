@@ -1571,14 +1571,14 @@ extension Browser {
     /// The split pane's × closes only that tab, including when the split is
     /// pinned or kept. ⌘W uses the group close path separately.
     private func closeSplitPane(_ id: Tab.ID) {
-        guard let tab = tab(id: id), pair(of: id) != nil else { return }
+        guard let tab = tab(id: id), let splitMembers = pair(of: id)?.members else { return }
         splitHint.leaving = nil
         detachPane(id)
         if tab.pin != nil { unpin(tab) }
         if tab.kept {
-            discard([tab], rekept: true)
+            discard([tab], rekept: true, splitMembers: splitMembers)
         } else {
-            close(tab)
+            close(tab, splitMembers: splitMembers)
         }
     }
 

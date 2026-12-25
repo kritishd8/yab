@@ -97,53 +97,78 @@ struct SplitAddDoor: View {
                         .focused($searching)
                         .textFieldStyle(.plain)
                         .font(.system(size: 15))
-                        .onSubmit { if let first = filtered.first { choose(first) } }
+                        .onSubmit {
+                            if let openURL { chooseURL(openURL) }
+                            else if let first = filtered.first { choose(first) }
+                        }
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 34)
                 .modifier(SplitSearchFieldSurface(focused: searching, tint: Color(nsColor: spaceColor)))
                 ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(tileRows.indices, id: \.self) { row in
-                            HStack(alignment: .top, spacing: 8) {
-                                ForEach(tileRows[row].indices, id: \.self) { column in
-                                    if let option = tileRows[row][column] {
-                                        tile(option)
-                                    } else {
-                                        Button {
-                                            draft = actions
-                                            customDraft = customs
-                                            clearReorder()
-                                            withAnimation(reduceMotion ? nil : Motion.reshape) { customizing = true }
-                                        } label: {
-                                            Symbol("plus", size: 22, weight: .medium)
-                                                .foregroundStyle(Palette.ink)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 88)
-                                                .contentShape(Rectangle())
-                                                .modifier(SplitItemHover())
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let openURL {
+                            SplitAddOpenURLRow(url: openURL) { chooseURL(openURL) }
+                        }
+                        if !filtered.isEmpty {
+                            VStack(spacing: 8) {
+                                ForEach(tileRows.indices, id: \.self) { row in
+                                    HStack(alignment: .top, spacing: 8) {
+                                        ForEach(tileRows[row].indices, id: \.self) { column in
+                                            if let option = tileRows[row][column] {
+                                                tile(option)
+                                            } else {
+                                                Button {
+                                                    draft = actions
+                                                    customDraft = customs
+                                                    clearReorder()
+                                                    withAnimation(reduceMotion ? nil : Motion.reshape) { customizing = true }
+                                                } label: {
+                                                    Symbol("plus", size: 22, weight: .medium)
+                                                        .foregroundStyle(Palette.ink)
+                                                        .frame(maxWidth: .infinity)
+                                                        .frame(height: 88)
+                                                        .contentShape(Rectangle())
+                                                        .modifier(SplitItemHover())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("Customize split options")
+                                            }
                                         }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Customize split options")
+                                        if tileRows[row].count < columns.count {
+                                            ForEach(tileRows[row].count..<columns.count, id: \.self) { _ in
+                                                Color.clear.frame(maxWidth: .infinity).frame(height: 88)
+                                                    .allowsHitTesting(false)
+                                            }
+                                        }
                                     }
                                 }
-                                if tileRows[row].count < columns.count {
-                                    ForEach(tileRows[row].count..<columns.count, id: \.self) { _ in
-                                        Color.clear.frame(maxWidth: .infinity).frame(height: 88)
-                                            .allowsHitTesting(false)
+                            }
+                        }
+                        if filtered.isEmpty && openURL == nil {
+                            Text("No matching options")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Palette.muted)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recentSplitTabs.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
+                                Text("Recents")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Palette.muted)
+                                    .padding(.top, 2)
+                                LazyVStack(spacing: 2) {
+                                    ForEach(recentSplitTabs) { ghost in
+                                        SplitAddRecentRow(ghost: ghost) { reopenRecent(ghost) }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                .frame(height: gridHeight)
+                .frame(height: menuContentHeight)
                 .scrollIndicators(.automatic)
-                if filtered.isEmpty {
-                    Text("No matching options")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.muted)
-                }
             }
             .padding(16)
             .frame(width: 384)
@@ -416,6 +441,31 @@ struct SplitAddDoor: View {
         return min(320, CGFloat(rows) * 88 + CGFloat(max(0, rows - 1)) * 8)
     }
 
+    private var menuContentHeight: CGFloat {
+        var height: CGFloat = 0
+        if openURL != nil { height += 36 }
+        if !filtered.isEmpty {
+            if height > 0 { height += 12 }
+            height += gridHeight
+        } else if openURL == nil {
+            height += 20
+        }
+        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !recentSplitTabs.isEmpty {
+            height += (height > 0 ? 12 : 0) + 1 + 8 + 18 + 6 + CGFloat(min(recentSplitTabs.count, 6)) * 38
+        }
+        return min(420, max(36, height))
+    }
+
+    private var openURL: URL? {
+        let typed = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = Address.url(from: typed), !Address.isBareName(typed) else { return nil }
+        return url
+    }
+
+    private var recentSplitTabs: [Browser.Ghost] {
+        browser.recentlyClosedSplitTabs(connectedTo: tab.id)
+    }
+
     private var filtered: [SplitChoice] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty { return actions }
@@ -428,6 +478,23 @@ struct SplitAddDoor: View {
     private func choose(_ option: SplitChoice) {
         showing = false
         DispatchQueue.main.async { perform(option) }
+    }
+
+    private func chooseURL(_ url: URL) {
+        showing = false
+        DispatchQueue.main.async {
+            browser.focus(tab)
+            _ = browser.splitOpen(url, beside: tab)
+        }
+    }
+
+    private func reopenRecent(_ ghost: Browser.Ghost) {
+        showing = false
+        DispatchQueue.main.async {
+            browser.reopen(ghost)
+            guard let restored = browser.active, restored.id != tab.id else { return }
+            browser.split(restored, with: tab)
+        }
     }
 
     private func perform(_ option: SplitChoice) {
@@ -446,6 +513,119 @@ struct SplitAddDoor: View {
         default:
             if let url = action.url { _ = browser.splitOpen(url, beside: tab) }
         }
+    }
+}
+
+private struct SplitAddOpenURLRow: View {
+    let url: URL
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                SplitAddressIcon(url: url, side: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Open website")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                    Text(url.absoluteString)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Symbol("return", size: 12)
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 42)
+            .contentShape(Rectangle())
+            .background(Color.primary.opacity(0.1),
+                        in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .modifier(SplitItemHover())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open website \(url.absoluteString) in split")
+    }
+}
+
+/// A typed web address starts with the site's favicon once Yab has it, then
+/// uses a globe while the icon is still being fetched or the site has none.
+struct SplitAddressIcon: View {
+    let url: URL
+    var side: CGFloat = 24
+    @State private var revision = 0
+
+    private var icon: NSImage? {
+        let _ = revision
+        return Favicons.shared.cached(page: url)
+    }
+
+    private var letter: String {
+        String((url.host()?.first ?? "W").uppercased())
+    }
+
+    var body: some View {
+        Group {
+            if let icon {
+                Mark(icon: icon, letter: letter, size: side * 0.8)
+            } else {
+                Symbol("globe", size: side * 0.6)
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(width: side, height: side)
+        .onAppear { Favicons.shared.fetch(page: url) }
+        .onReceive(Favicons.shared.changes) { host in
+            if Favicons.site(url) == host { revision += 1 }
+        }
+    }
+}
+
+private struct SplitAddRecentRow: View {
+    let ghost: Browser.Ghost
+    let choose: () -> Void
+    @State private var revision = 0
+
+    private var detail: String {
+        ghost.note == nil ? Address.pretty(ghost.url) : "Note"
+    }
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                Group {
+                    if ghost.note != nil {
+                        Symbol("note.text", size: 14)
+                    } else {
+                        let _ = revision
+                        Mark(icon: Favicons.shared.cached(page: ghost.url), letter: String(ghost.label.prefix(1)), size: 22)
+                            .onAppear { Favicons.shared.fetch(page: ghost.url) }
+                            .onReceive(Favicons.shared.changes) { host in
+                                if Favicons.site(ghost.url) == host || ghost.url.host() == host { revision += 1 }
+                            }
+                    }
+                }
+                .frame(width: 24, height: 24)
+                Text(ghost.label)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.ink)
+                    .lineLimit(1)
+                Text("· " + detail)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 36)
+            .contentShape(Rectangle())
+            .modifier(SplitItemHover())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reopen \(ghost.label) in split")
     }
 }
 
@@ -727,8 +907,71 @@ private struct SplitItemHover: ViewModifier {
         content
             .background(hovering ? Color.primary.opacity(0.1) : .clear,
                         in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .onHover { hovering = $0 }
-            .onDisappear { hovering = false }
+            .background(SplitPointerHoverArea { hovering = $0 })
+    }
+}
+
+/// A tracking area behind a menu item catches hover even when a child view,
+/// glass layer, or SwiftUI button is the frontmost view under the pointer.
+struct SplitPointerHoverArea: NSViewRepresentable {
+    let change: (Bool) -> Void
+
+    func makeNSView(context: Context) -> SplitPointerHoverView {
+        SplitPointerHoverView(change: change)
+    }
+
+    func updateNSView(_ view: SplitPointerHoverView, context: Context) {
+        view.change = change
+    }
+}
+
+final class SplitPointerHoverView: NSView {
+    var change: (Bool) -> Void
+    private var inside = false
+    private var tracking: NSTrackingArea?
+
+    init(change: @escaping (Bool) -> Void) {
+        self.change = change
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let next = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self)
+        addTrackingArea(next)
+        tracking = next
+        DispatchQueue.main.async { [weak self] in self?.refreshPointerState() }
+    }
+
+    override func mouseEntered(with event: NSEvent) { set(true) }
+    override func mouseExited(with event: NSEvent) { set(false) }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil, inside else { return }
+        inside = false
+        let change = change
+        DispatchQueue.main.async { change(false) }
+    }
+
+    private func refreshPointerState() {
+        guard let window, window.isVisible else { set(false); return }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        set(bounds.contains(point))
+    }
+
+    private func set(_ on: Bool) {
+        guard on != inside else { return }
+        inside = on
+        change(on)
     }
 }
 

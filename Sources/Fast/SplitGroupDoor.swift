@@ -689,11 +689,11 @@ private struct SplitGroupTabRow: View {
                     .strokeBorder(Palette.ink.opacity(highlighted ? 0.16 : hovering ? 0.16 : 0), lineWidth: 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(SplitPointerHoverArea { hovering = $0 })
         }
         .buttonStyle(.plain)
         .disabled(!canAdd)
         .opacity(canAdd ? 1 : 0.48)
-        .onHover { hovering = $0 }
         .accessibilityLabel(parked ? "Restore and focus \(tab.label)" : canAdd ? "Focus \(tab.label)" : "Cannot add \(tab.label) to this split")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
@@ -709,8 +709,7 @@ private struct SplitGroupOpenAddressRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 12) {
-                Symbol("globe", size: 14)
-                    .foregroundStyle(Palette.ink)
+                SplitAddressIcon(url: url, side: 24)
                     .frame(width: 24, height: 24)
                     .background(Palette.ground,
                                 in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -742,9 +741,9 @@ private struct SplitGroupOpenAddressRow: View {
                     .strokeBorder(Palette.ink.opacity(highlighted ? 0.16 : hovering ? 0.16 : 0), lineWidth: 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(SplitPointerHoverArea { hovering = $0 })
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
         .accessibilityLabel("Open \(Address.pretty(url)) in this split")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
