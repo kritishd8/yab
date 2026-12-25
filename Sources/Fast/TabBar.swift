@@ -2473,10 +2473,10 @@ private struct TabPill: View, Equatable {
     }
     private var pinned: Bool { (asPin ?? (tab.pin != nil)) && !editing }
     private var splitIconPair: Pair? {
-        guard !browser.prefs.sidebar, let pair = browser.pair(of: tab.id), pair.first == tab.id else { return nil }
-        let shelfOwns = browser.pair(of: browser.activeID)?.first == pair.first
-            && (browser.splitAddAtTop || !browser.minimizedPanes.isEmpty)
-        return shelfOwns ? nil : pair
+        // The shelf's own picker is local. Menu requests stay on the first pill.
+        guard !browser.prefs.sidebar, !pictured, asPin == nil,
+              let pair = browser.pair(of: tab.id), pair.first == tab.id else { return nil }
+        return pair
     }
     /// Kept, and gone on from the page it was kept at (PinnedHome.swift).
     private var away: Bool { !editing && !pinned && tab.awayFromHome }

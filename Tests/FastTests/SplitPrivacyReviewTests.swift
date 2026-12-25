@@ -5,6 +5,13 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SplitPrivacyReviewTests {
+    @Test func privateSplitAddressesNeverReachTheSharedFaviconStore() {
+        let address = URL(string: "https://unseen.example/private")!
+        #expect(SplitAddressIcon(url: address, shy: true).page == nil)
+        #expect(SplitAddressIcon(url: address, shy: true, letter: "U").page == nil)
+        #expect(SplitAddressIcon(url: address, shy: false).page == address)
+    }
+
     @Test func privateSplitTitlesAreNeverTidyCandidates() {
         let tab = Fast.Tab(shy: true)
         defer { tab.close() }

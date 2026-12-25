@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// The empty tile opens Customize, even after the last action is removed.
+struct SplitAddGrid {
+    let columns: Int
+    let rows: [[SplitChoice?]]
+
+    init(choices: [SplitChoice], search: String) {
+        var items = choices.map(Optional.some)
+        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { items.append(nil) }
+        let count = items.count > 6 ? 4 : 3
+        columns = count
+        rows = stride(from: 0, to: items.count, by: count).map {
+            Array(items[$0..<min($0 + count, items.count)])
+        }
+    }
+
+    var height: CGFloat {
+        min(320, CGFloat(rows.count) * 88 + CGFloat(max(0, rows.count - 1)) * 8)
+    }
+}
+
 /// The same actions are available from the address band and the sidebar plate.
 struct SplitAddDoor: View {
     static let topWidth: CGFloat = 64
@@ -27,6 +47,8 @@ struct SplitAddDoor: View {
     @Environment(\.tone) private var tone
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var shy: Bool { tab.shy || browser.privateBrowsing }
 
     private var spaceColor: NSColor {
         SpacePaint(browser.prefs).color(dark: scheme == .dark)
@@ -89,6 +111,7 @@ struct SplitAddDoor: View {
                 customize
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
+            let grid = SplitAddGrid(choices: filtered, search: search)
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                     Symbol("magnifyingglass", size: 14)
@@ -108,14 +131,14 @@ struct SplitAddDoor: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if let openURL {
-                            SplitAddOpenURLRow(url: openURL) { chooseURL(openURL) }
+                            SplitAddOpenURLRow(url: openURL, shy: shy) { chooseURL(openURL) }
                         }
-                        if !filtered.isEmpty {
+                        if !grid.rows.isEmpty {
                             VStack(spacing: 8) {
-                                ForEach(tileRows.indices, id: \.self) { row in
+                                ForEach(grid.rows.indices, id: \.self) { row in
                                     HStack(alignment: .top, spacing: 8) {
-                                        ForEach(tileRows[row].indices, id: \.self) { column in
-                                            if let option = tileRows[row][column] {
+                                        ForEach(grid.rows[row].indices, id: \.self) { column in
+                                            if let option = grid.rows[row][column] {
                                                 tile(option)
                                             } else {
                                                 Button {
@@ -135,8 +158,8 @@ struct SplitAddDoor: View {
                                                 .accessibilityLabel("Customize split options")
                                             }
                                         }
-                                        if tileRows[row].count < columns.count {
-                                            ForEach(tileRows[row].count..<columns.count, id: \.self) { _ in
+                                        if grid.rows[row].count < grid.columns {
+                                            ForEach(grid.rows[row].count..<grid.columns, id: \.self) { _ in
                                                 Color.clear.frame(maxWidth: .infinity).frame(height: 88)
                                                     .allowsHitTesting(false)
                                             }
@@ -144,8 +167,7 @@ struct SplitAddDoor: View {
                                     }
                                 }
                             }
-                        }
-                        if filtered.isEmpty && openURL == nil {
+                        } else if openURL == nil {
                             Text("No matching options")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Palette.muted)
@@ -160,14 +182,14 @@ struct SplitAddDoor: View {
                                     .padding(.top, 2)
                                 LazyVStack(spacing: 2) {
                                     ForEach(recentSplitTabs) { ghost in
-                                        SplitAddRecentRow(ghost: ghost) { reopenRecent(ghost) }
+                                        SplitAddRecentRow(ghost: ghost, shy: shy) { reopenRecent(ghost) }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                .frame(height: menuContentHeight)
+                .frame(height: menuContentHeight(grid: grid))
                 .scrollIndicators(.automatic)
             }
             .padding(16)
@@ -196,7 +218,7 @@ struct SplitAddDoor: View {
             choose(option)
         } label: {
             VStack(spacing: 8) {
-                SplitActionIcon(action: option)
+                SplitActionIcon(action: option, shy: shy)
                     .frame(height: 44)
                     .allowsHitTesting(false)
                 Text(option.title)
@@ -212,15 +234,6 @@ struct SplitAddDoor: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title)
-    }
-
-    private var tileRows: [[SplitChoice?]] {
-        var items = filtered.map(Optional.some)
-        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { items.append(nil) }
-        let count = columns.count
-        return stride(from: 0, to: items.count, by: count).map {
-            Array(items[$0..<min($0 + count, items.count)])
-        }
     }
 
     private var customize: some View {
@@ -397,7 +410,7 @@ struct SplitAddDoor: View {
     }
 
     private func actionRow(_ action: SplitChoice, shown: Bool, lifted: Bool = false) -> some View {
-        SplitActionRow(action: action, shown: shown, canAdd: draft.count < 8,
+        SplitActionRow(action: action, shy: shy, shown: shown, canAdd: draft.count < 8,
                        held: lifted, drag: { reorder(action, value: $0) }, end: endReorder, edit: {
                            if case .custom(let item) = action { editCustom(item) }
                        }, delete: {
@@ -430,23 +443,12 @@ struct SplitAddDoor: View {
         return Array(parsed.filter { seen.insert($0).inserted }.prefix(8))
     }
 
-    private var columns: [GridItem] {
-        let count = filtered.count + (search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0)
-        return Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: count > 6 ? 4 : 3)
-    }
-
-    private var gridHeight: CGFloat {
-        let count = filtered.count + (search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 1 : 0)
-        let rows = (count + columns.count - 1) / columns.count
-        return min(320, CGFloat(rows) * 88 + CGFloat(max(0, rows - 1)) * 8)
-    }
-
-    private var menuContentHeight: CGFloat {
+    private func menuContentHeight(grid: SplitAddGrid) -> CGFloat {
         var height: CGFloat = 0
         if openURL != nil { height += 36 }
-        if !filtered.isEmpty {
+        if !grid.rows.isEmpty {
             if height > 0 { height += 12 }
-            height += gridHeight
+            height += grid.height
         } else if openURL == nil {
             height += 20
         }
@@ -518,12 +520,13 @@ struct SplitAddDoor: View {
 
 private struct SplitAddOpenURLRow: View {
     let url: URL
+    let shy: Bool
     let choose: () -> Void
 
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 8) {
-                SplitAddressIcon(url: url, side: 24)
+                SplitAddressIcon(url: url, shy: shy)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Open website")
                         .font(.system(size: 13, weight: .medium))
@@ -550,43 +553,53 @@ private struct SplitAddOpenURLRow: View {
     }
 }
 
-/// A typed web address starts with the site's favicon once Yab has it, then
-/// uses a globe while the icon is still being fetched or the site has none.
+/// Private addresses never reach the shared favicon cache or downloader.
+/// Typed addresses fall back to a globe, saved actions and recents to a letter.
 struct SplitAddressIcon: View {
-    let url: URL
-    var side: CGFloat = 24
+    let page: URL?
+    private let side: CGFloat
+    private let letter: String?
     @State private var revision = 0
 
-    private var icon: NSImage? {
-        let _ = revision
-        return Favicons.shared.cached(page: url)
+    init(url: URL, shy: Bool, side: CGFloat = 24, letter: String? = nil) {
+        page = shy ? nil : url
+        self.side = side
+        self.letter = letter
     }
 
-    private var letter: String {
-        String((url.host()?.first ?? "W").uppercased())
+    @ViewBuilder
+    private func mark(_ icon: NSImage?) -> some View {
+        if let letter {
+            Mark(icon: icon, letter: letter, size: side)
+        } else if let icon {
+            Mark(icon: icon, letter: String((page?.host()?.first ?? "W").uppercased()), size: side * 0.8)
+        } else {
+            Symbol("globe", size: side * 0.6)
+                .foregroundStyle(Palette.muted)
+        }
     }
 
     var body: some View {
         Group {
-            if let icon {
-                Mark(icon: icon, letter: letter, size: side * 0.8)
+            if let page {
+                let _ = revision
+                mark(Favicons.shared.cached(page: page))
+                    .onAppear { Favicons.shared.fetch(page: page) }
+                    .onReceive(Favicons.shared.changes) { host in
+                        if Favicons.site(page) == host || page.host() == host { revision += 1 }
+                    }
             } else {
-                Symbol("globe", size: side * 0.6)
-                    .foregroundStyle(Palette.muted)
+                mark(nil)
             }
         }
         .frame(width: side, height: side)
-        .onAppear { Favicons.shared.fetch(page: url) }
-        .onReceive(Favicons.shared.changes) { host in
-            if Favicons.site(url) == host { revision += 1 }
-        }
     }
 }
 
 private struct SplitAddRecentRow: View {
     let ghost: Browser.Ghost
+    let shy: Bool
     let choose: () -> Void
-    @State private var revision = 0
 
     private var detail: String {
         ghost.note == nil ? Address.pretty(ghost.url) : "Note"
@@ -599,12 +612,7 @@ private struct SplitAddRecentRow: View {
                     if ghost.note != nil {
                         Symbol("note.text", size: 14)
                     } else {
-                        let _ = revision
-                        Mark(icon: Favicons.shared.cached(page: ghost.url), letter: String(ghost.label.prefix(1)), size: 22)
-                            .onAppear { Favicons.shared.fetch(page: ghost.url) }
-                            .onReceive(Favicons.shared.changes) { host in
-                                if Favicons.site(ghost.url) == host || ghost.url.host() == host { revision += 1 }
-                            }
+                        SplitAddressIcon(url: ghost.url, shy: shy, side: 22, letter: String(ghost.label.prefix(1)))
                     }
                 }
                 .frame(width: 24, height: 24)
@@ -757,21 +765,16 @@ enum SplitChoice: Hashable, Identifiable {
 
 private struct SplitActionIcon: View {
     let action: SplitChoice
+    let shy: Bool
     var side: CGFloat = 40
-    @State private var revision = 0
 
     var body: some View {
         Group {
             if case .builtin(let builtin) = action {
-                BuiltinSplitActionIcon(action: builtin, side: side)
+                BuiltinSplitActionIcon(action: builtin, shy: shy, side: side)
             } else if let url = action.url {
-                let _ = revision
-                Mark(icon: Favicons.shared.cached(page: url), letter: String(action.title.prefix(1)), size: side * 0.72)
+                SplitAddressIcon(url: url, shy: shy, side: side * 0.72, letter: String(action.title.prefix(1)))
                     .frame(width: side, height: side)
-                    .onAppear { Favicons.shared.fetch(page: url) }
-                    .onReceive(Favicons.shared.changes) { host in
-                        if Favicons.site(url) == host || url.host() == host { revision += 1 }
-                    }
             }
         }
         .allowsHitTesting(false)
@@ -780,8 +783,8 @@ private struct SplitActionIcon: View {
 
 private struct BuiltinSplitActionIcon: View {
     let action: SplitAction
+    let shy: Bool
     var side: CGFloat = 40
-    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -798,13 +801,8 @@ private struct BuiltinSplitActionIcon: View {
                 }
             default:
                 if let url = action.url {
-                    let _ = revision
-                    Mark(icon: Favicons.shared.cached(page: url), letter: String(action.title.prefix(1)), size: side * 0.72)
+                    SplitAddressIcon(url: url, shy: shy, side: side * 0.72, letter: String(action.title.prefix(1)))
                         .frame(width: side, height: side)
-                        .onAppear { Favicons.shared.fetch(page: url) }
-                        .onReceive(Favicons.shared.changes) { host in
-                            if Favicons.site(url) == host || url.host() == host { revision += 1 }
-                        }
                 }
             }
         }
@@ -834,6 +832,7 @@ private enum SplitGoogleMarks {
 
 private struct SplitActionRow: View {
     let action: SplitChoice
+    let shy: Bool
     let shown: Bool
     let canAdd: Bool
     let held: Bool
@@ -859,7 +858,7 @@ private struct SplitActionRow: View {
             }
             .foregroundStyle(Palette.muted)
             .accessibilityHidden(true)
-            SplitActionIcon(action: action, side: 24)
+            SplitActionIcon(action: action, shy: shy, side: 24)
             Text(action.title).font(.system(size: 13, weight: .medium))
             if action.category != "Chat" && action.category != "Webpage" && action.category != "Page" {
                 Text("· " + action.category).font(.system(size: 13)).foregroundStyle(Palette.muted)

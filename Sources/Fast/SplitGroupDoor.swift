@@ -315,7 +315,8 @@ struct SplitGroupDoor: View {
                     } else {
                         LazyVStack(spacing: 4) {
                             if let url = addDestinationURL {
-                                SplitGroupOpenAddressRow(url: url, highlighted: highlightedAddURL,
+                                SplitGroupOpenAddressRow(url: url, shy: browser.privateBrowsing || pageForAdding?.shy != false,
+                                                         highlighted: highlightedAddURL,
                                                          canOpen: canOpenAddress) {
                                     openAndAdd(url)
                                 }
@@ -515,8 +516,6 @@ struct SplitGroupDoor: View {
 
     private func dismissIconPicker() {
         showingIconPicker = false
-        let target = IconPicking.Target.split(currentPair.first)
-        if IconPicking.shared.target == target { IconPicking.shared.target = nil }
     }
 
     private func emptyState(_ text: String) -> some View {
@@ -731,6 +730,7 @@ private struct SplitGroupTabRow: View {
 
 private struct SplitGroupOpenAddressRow: View {
     let url: URL
+    let shy: Bool
     let highlighted: Bool
     let canOpen: Bool
     let choose: () -> Void
@@ -740,7 +740,7 @@ private struct SplitGroupOpenAddressRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 12) {
-                SplitAddressIcon(url: url, side: 24)
+                SplitAddressIcon(url: url, shy: shy)
                     .frame(width: 24, height: 24)
                     .background(Palette.ground,
                                 in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))

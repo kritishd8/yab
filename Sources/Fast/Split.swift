@@ -64,8 +64,10 @@ struct Pair: Equatable, Codable {
     var members: [Tab.ID] { [first, second] + (more ?? []) }
     var resting: [Tab.ID] { (minimized.map { [$0] } ?? []) + (parked ?? []) }
     var visible: [Tab.ID] { members.filter { !resting.contains($0) } }
-    var visibleSizes: [CGFloat] {
-        let weights = visible.map { id -> CGFloat in
+    var visibleSizes: [CGFloat] { relativeSizes(for: visible) }
+
+    func relativeSizes(for panes: [Tab.ID]) -> [CGFloat] {
+        let weights = panes.map { id -> CGFloat in
             let value = sizes?[id] ?? 1
             return value.isFinite && value > 0 ? value : 1
         }
@@ -273,6 +275,13 @@ final class SplitPreview: ObservableObject {
     @Published var parking: [Tab.ID]?
     @Published var draggedPane: Tab.ID?
 
+    /// Only a temporary pane order can replace the saved two-pane divider.
+    func layoutShare(_ saved: CGFloat, dragging: CGFloat?) -> CGFloat {
+        if let dragging { return dragging }
+        guard panes?.count == 2, let sizes, sizes.count == 2 else { return saved }
+        return min(Pair.most, max(Pair.least, sizes[0]))
+    }
+
     func clearDrag() {
         panes = nil
         sizes = nil
@@ -416,10 +425,11 @@ extension Browser {
         splitBook.paneFlight.prepare(window: window, band: ContentView.bandHeight(sidebar: prefs.sidebar, stripAway: stripAway))
     }
 
-    func minimizePane(_ id: Tab.ID, at slot: Int = 0, from draggedFrame: CGRect? = nil) {
+    @discardableResult
+    func minimizePane(_ id: Tab.ID, at slot: Int = 0, from draggedFrame: CGRect? = nil) -> Bool {
         guard splitShown, pendingPane == nil, flyingPane == nil,
               let pair = stagePair, pair.visible.contains(id), pair.visible.count > 1,
-              let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
+              let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return false }
         settleNow()
         let origin: CGRect
         if let measured = splitBook.frames[id], measured.width > 0, measured.height > 0,
@@ -477,6 +487,7 @@ extension Browser {
         } else {
             finish()
         }
+        return true
     }
 
     func restorePane(_ id: Tab.ID, at slot: Int? = nil) {
@@ -943,8 +954,10 @@ extension Browser {
         var order = group.resting.filter { $0 != id }
         order.insert(id, at: min(max(0, slot), order.count))
         guard order != group.resting else { return }
-        pairs[index].minimized = order.first
-        pairs[index].parked = order.count > 1 ? Array(order.dropFirst()) : nil
+        var next = group
+        next.minimized = order.first
+        next.parked = order.count > 1 ? Array(order.dropFirst()) : nil
+        pairs[index] = next
         rememberSplit()
     }
 
@@ -1432,10 +1445,15 @@ extension Browser {
         case .detach:
             detachPane(tab.id)
         case .park(let slot):
-            if let pair = stagePair, pair.resting.contains(tab.id) {
+            // The shelf still exists with a single visible pane and no stage pair.
+            if let pair = pair(of: activeID), pair.resting.contains(tab.id) {
                 reorderParkedPane(tab.id, in: pair, at: slot)
             } else if let pair = stagePair, pair.visible.contains(tab.id) {
-                minimizePane(tab.id, at: slot, from: SplitDeck.shared.parkingDropFrame)
+                if !minimizePane(tab.id, at: slot, from: SplitDeck.shared.parkingDropFrame) {
+                    // A refused drop has no flight completion to reveal its stage.
+                    splitPreview.clearDrag()
+                    splitShots[tab.id] = nil
+                }
             } else if let pair = stagePair, !pair.contains(tab.id), let page = active,
                canCarry(tab, beside: page) {
                 appendPane(tab, to: pair, beside: page, leading: false, parked: true, parkingSlot: slot)
@@ -2033,9 +2051,6 @@ struct SplitLayout: Layout {
             ManySplitLayout(count: panes.count, sizes: sizes).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
             return
         }
-        let share = panes.count == 2 && sizes.count == 2
-            ? min(Pair.most, max(Pair.least, sizes[0] / max(0.0001, sizes[0] + sizes[1])))
-            : share
         for view in subviews {
             if panes.count == 1, view[ManySplitLayout.Pane.self] == 0,
                view[Place.self] != .gap {
@@ -2047,16 +2062,12 @@ struct SplitLayout: Layout {
             if panes.count == 2, side != .gap {
                 side = view[ManySplitLayout.Pane.self] == 0 ? .left : .right
             }
-            let frame = frame(for: side, in: bounds, share: share)
+            let frame = frame(for: side, in: bounds)
             view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
         }
     }
 
     func frame(for side: Side, in bounds: CGRect) -> CGRect {
-        frame(for: side, in: bounds, share: share)
-    }
-
-    private func frame(for side: Side, in bounds: CGRect, share: CGFloat) -> CGRect {
         // SwiftUI also places children while finding the window's minimum
         // size. That room can be narrower than the divider, including zero;
         // never hand the page a negative width during those measurements.
@@ -2277,7 +2288,8 @@ struct SplitRoom<Content: View>: View {
     var body: some View {
         // Keep the same layout container as panes are parked or restored.
         // Switching layout types recreates the native page hosts.
-        SplitLayout(share: drag.share ?? share, room: preview.room, panes: panes, sizes: drag.many ?? sizes) { content }
+        SplitLayout(share: preview.layoutShare(share, dragging: drag.share),
+                    room: preview.room, panes: panes, sizes: drag.many ?? sizes) { content }
             .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.88), value: panes)
             .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.88), value: sizes)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book] in

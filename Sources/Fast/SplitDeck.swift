@@ -313,7 +313,6 @@ final class SplitDeck {
             overPages = over
             shape(over ? (sourceFrame == nil ? .card : .pane) : .pill)
         }
-        browser?.splitPreview.draggedPane = over && sourceFrame != nil ? tab?.id : nil
         setSourcePlaceholder(over)
         // The window or the page in front changed under the hand: the room
         // goes back and the tab with it, as for Esc.
@@ -325,6 +324,11 @@ final class SplitDeck {
         // on the line doesn't send the page back and forth.
         var next = targets.firstIndex { $0.over.contains(point) }
         if let aim, next == nil || next != aim, targets[aim].over.insetBy(dx: -Self.hold, dy: -Self.hold).contains(point) { next = aim }
+        // A parked card has no source frame. The live slot keeps it hidden
+        // through further moves inside the same target, including mouse-up.
+        if next.map({ targets[$0].drop.isLiveReflow }) != true {
+            browser?.splitPreview.draggedPane = over && sourceFrame != nil ? tab?.id : nil
+        }
         guard next != aim else { return intend() }
         let was = aim
         aim = next
@@ -650,7 +654,7 @@ final class SplitDeck {
             }
             return
         }
-        guard let pair = browser.stagePair else {
+        guard let pair = browser.stagePair ?? browser.pair(of: browser.activeID) else {
             browser.splitPreview.panes = nil
             browser.splitPreview.sizes = nil
             browser.splitPreview.parking = nil
@@ -660,17 +664,15 @@ final class SplitDeck {
         case .insert(let slot):
             var order = pair.visible.filter { $0 != tab.id }
             order.insert(tab.id, at: min(max(0, slot), order.count))
-            let weights = Dictionary(uniqueKeysWithValues: zip(pair.visible, pair.visibleSizes))
-            let defaultWeight = pair.visibleSizes.isEmpty ? 1 : pair.visibleSizes.reduce(0, +) / CGFloat(pair.visibleSizes.count)
             browser.splitPreview.panes = order
-            browser.splitPreview.sizes = order.map { weights[$0] ?? defaultWeight }
+            browser.splitPreview.sizes = pair.sizes == nil ? nil : pair.relativeSizes(for: order)
             browser.splitPreview.parking = browser.minimizedPanes.filter { $0 != tab.id }
             browser.splitPreview.draggedPane = tab.id
         case .park(let slot):
             if pair.visible.contains(tab.id) {
-                browser.splitPreview.panes = pair.visible.filter { $0 != tab.id }
-                let weights = Dictionary(uniqueKeysWithValues: zip(pair.visible, pair.visibleSizes))
-                browser.splitPreview.sizes = browser.splitPreview.panes?.map { weights[$0] ?? 1 }
+                let order = pair.visible.filter { $0 != tab.id }
+                browser.splitPreview.panes = order
+                browser.splitPreview.sizes = pair.sizes == nil ? nil : pair.relativeSizes(for: order)
             } else {
                 browser.splitPreview.panes = nil
                 browser.splitPreview.sizes = nil
@@ -1280,11 +1282,13 @@ final class SplitDeck {
             guard let id = landing.tab?.id else { return false }
             if case .swap = landing.drop { return true }
             // Kept tabs and pins join as copies of their pages.
+            if case .park(_) = landing.drop {
+                return browser.pendingPane == id || browser.minimizedPanes.contains { member in
+                    member == id || browser.tab(id: member)?.carriedFrom == id
+                }
+            }
             let joined = browser.stagePair?.members.first { member in
                 member == id || browser.tab(id: member)?.carriedFrom == id
-            }
-            if case .park(_) = landing.drop {
-                return browser.pendingPane == id || joined.map { browser.stagePair?.resting.contains($0) == true } == true
             }
             if case .insert(_) = landing.drop { return joined.map { browser.stagePair?.visible.contains($0) == true } == true }
             if case .detach = landing.drop { return browser.pair(of: id) == nil }
@@ -2080,18 +2084,14 @@ final class SplitPaneFlight {
         guard lane.width > 0, lane.height > 0 else { return [] }
         let ids = order.filter { $0 != moving }
         let frames = ids.compactMap { cards[$0] }
-        var boundaries = [lane.minX]
-        if frames.count == ids.count, !frames.isEmpty {
-            for index in 0..<(frames.count - 1) {
-                boundaries.append((frames[index].midX + frames[index + 1].midX) / 2)
-            }
-            boundaries.append(lane.maxX)
-        } else {
+        // Crossing each remaining card's center advances one insertion slot.
+        var boundaries = [lane.minX] + frames.map(\.midX) + [lane.maxX]
+        if frames.count != ids.count || !zip(boundaries, boundaries.dropFirst()).allSatisfy({ $0 < $1 }) {
             let slots = ids.count + 1
             boundaries = (0...slots).map { lane.minX + lane.width * CGFloat($0) / CGFloat(slots) }
         }
         return zip(boundaries, boundaries.dropFirst()).map { left, right in
-            CGRect(x: left, y: lane.minY - 6, width: max(1, right - left), height: lane.height + 12)
+            CGRect(x: left, y: lane.minY - 6, width: right - left, height: lane.height + 12)
         }
     }
 

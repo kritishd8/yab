@@ -5,6 +5,94 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct SplitReviewTests {
+    @Test func twoPaneDividerYieldsOnlyToAnActivePreviewOrDrag() {
+        let first = UUID(), second = UUID(), third = UUID()
+        let pair = Pair(first: first, second: second, share: 0.34)
+        let preview = SplitPreview()
+        let bounds = CGRect(x: 0, y: 0, width: 1208, height: 600)
+        func leftWidth(dragging: CGFloat? = nil) -> CGFloat {
+            let share = preview.layoutShare(pair.share, dragging: dragging)
+            return SplitLayout(share: share, panes: preview.panes ?? pair.visible, sizes: preview.sizes ?? pair.visibleSizes)
+                .frame(for: .left, in: bounds).width
+        }
+        #expect(leftWidth() == 408)
+        #expect(leftWidth(dragging: 0.61) == 732)
+        preview.panes = [second, first]
+        #expect(leftWidth() == 408)
+        var group = Pair(first: first, second: second, more: [third], sizes: [first: 2, second: 3, third: 5])
+        preview.panes = [first, second]
+        preview.sizes = group.relativeSizes(for: [first, second])
+        group.park(third)
+        #expect(leftWidth() == 480)
+        #expect(preview.layoutShare(pair.share, dragging: nil) == group.share)
+        #expect(leftWidth(dragging: 0.61) == 732)
+        preview.clearDrag()
+        #expect(leftWidth() == 408)
+    }
+
+    @Test(arguments: [true, false])
+    func refusedParkingReleasesTheDraggedPane(restoring: Bool) {
+        withBrowser { browser in
+            let tabs = (0..<3).map { _ in Fast.Tab() }
+            for tab in tabs { browser.prepare(tab) }
+            browser.lay(tabs)
+            browser.activeID = tabs[0].id
+            let group = Pair(first: tabs[0].id, second: tabs[1].id, more: [tabs[2].id])
+            browser.pairs = [group]
+            if restoring { browser.flyingPane = tabs[0].id }
+            else { browser.pendingPane = tabs[0].id }
+            let preview = browser.splitPreview
+            preview.panes = [tabs[0].id, tabs[2].id]
+            preview.sizes = [0.4, 0.6]
+            preview.parking = []
+            preview.draggedPane = restoring ? tabs[1].id : nil
+            browser.dropSplit(tabs[1], .park(0))
+            #expect(preview.draggedPane == nil && preview.panes == nil)
+            #expect(preview.sizes == nil && preview.parking == nil)
+            #expect(browser.pairs == [group])
+            #expect(browser.flyingPane == (restoring ? tabs[0].id : nil))
+            #expect(browser.pendingPane == (restoring ? nil : tabs[0].id))
+        }
+    }
+
+    @Test(arguments: [1, 2])
+    func parkedCardsCanMovePastTheLastCard(visible: Int) throws {
+        try withBrowser { browser in
+            let tabs = (0..<(visible + 2)).map { _ in Fast.Tab() }
+            for tab in tabs { browser.prepare(tab) }
+            browser.lay(tabs)
+            browser.activeID = tabs[0].id
+            let first = tabs[visible], last = tabs[visible + 1]
+            let group = Pair(first: tabs[0].id, second: tabs[1].id, minimized: first.id,
+                             more: tabs.dropFirst(2).map(\.id), parked: [last.id])
+            browser.pairs = [group]
+            let flight = browser.splitBook.paneFlight
+            flight.shelfArea(CGRect(x: 20, y: 10, width: 200, height: 30))
+            flight.shelfOrder(group.resting)
+            flight.card(first.id, at: CGRect(x: 40, y: 10, width: 80, height: 30))
+            flight.card(last.id, at: CGRect(x: 130, y: 10, width: 80, height: 30))
+            let zones = flight.parkingInsertionZones(excluding: first.id)
+            #expect(zones.count == 2)
+            #expect(zones.first?.maxX == 170)
+            let slot = try #require(zones.firstIndex { $0.contains(CGPoint(x: 190, y: 20)) })
+            browser.dropSplit(first, .park(slot))
+            #expect(browser.minimizedPanes == [last.id, first.id])
+            #expect(browser.pairs.first?.visible == group.visible)
+        }
+    }
+
+    @Test func emptyAddGridKeepsCustomizeUntilSearching() {
+        for query in ["", "  "] {
+            let grid = SplitAddGrid(choices: [], search: query)
+            #expect(grid.rows == [[nil]])
+            #expect(grid.height == 88)
+        }
+        let missing = SplitAddGrid(choices: [], search: "absent")
+        #expect(missing.rows.isEmpty && missing.height == 0)
+        let matches = SplitAddGrid(choices: [.builtin(.note)], search: "note")
+        #expect(matches.rows == [[.builtin(.note)]])
+    }
+
     @Test func resizingKeepsParkedPaneWeight() {
         let ids = (0..<4).map { _ in UUID() }
         var pair = Pair(first: ids[0], second: ids[1], minimized: ids[0], more: [ids[2], ids[3]],
