@@ -126,21 +126,6 @@ struct SplitGroupDoor: View {
                 addSearch = ""
             }
         }
-        .onReceive(IconPicking.shared.$target) { target in
-            guard target == .split(currentPair.first) else { return }
-            if !showing {
-                search = ""
-                highlightedMember = defaultMemberID
-                showing = true
-            }
-            showingIconPicker = true
-        }
-        .onChange(of: editingName) { _, editing in
-            guard !editing, showing, !showingIconPicker else { return }
-            DispatchQueue.main.async {
-                if showing && !editingName && !showingIconPicker { searchingMembers = true }
-            }
-        }
         .onChange(of: search) { _, _ in
             highlightedMember = defaultMemberID
         }
@@ -153,7 +138,8 @@ struct SplitGroupDoor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if editingName {
-                    SplitGroupNameEditor(text: $nameDraft, commit: commitSplitName, cancel: cancelSplitName)
+                    SplitGroupNameEditor(text: $nameDraft, commit: commitSplitName, cancel: cancelSplitName,
+                                         restoreSearchFocus: restoreMemberSearchFocus)
                         .frame(height: 30)
                         .frame(maxWidth: 260, alignment: .leading)
                         .accessibilityLabel("Split group name")
@@ -421,6 +407,13 @@ struct SplitGroupDoor: View {
         editingName = false
     }
 
+    private func restoreMemberSearchFocus() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            guard showing && !editingName && !showingIconPicker else { return }
+            searchingMembers = true
+        }
+    }
+
     private func moveMemberHighlight(by step: Int) {
         moveHighlight(in: matchingMembers.map(\.id), current: highlightedMember, by: step) {
             highlightedMember = $0
@@ -551,6 +544,7 @@ private struct SplitGroupNameEditor: NSViewRepresentable {
     @Binding var text: String
     let commit: () -> Void
     let cancel: () -> Void
+    let restoreSearchFocus: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -622,10 +616,10 @@ private struct SplitGroupNameEditor: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                finish(commit: true)
+                finish(commit: true, restoreSearchFocus: true)
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
-                finish(commit: false)
+                finish(commit: false, restoreSearchFocus: true)
                 return true
             default:
                 return false
@@ -634,10 +628,11 @@ private struct SplitGroupNameEditor: NSViewRepresentable {
 
         func controlTextDidEndEditing(_ note: Notification) { finish(commit: true) }
 
-        private func finish(commit: Bool) {
+        private func finish(commit: Bool, restoreSearchFocus: Bool = false) {
             guard !finished else { return }
             finished = true
             if commit { parent.commit() } else { parent.cancel() }
+            if restoreSearchFocus { parent.restoreSearchFocus() }
         }
     }
 }

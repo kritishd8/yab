@@ -3497,11 +3497,7 @@ struct PairRow: View {
 
     var body: some View {
         let group = browser.pair(of: first.id)
-        let groupIconAnchor = group.flatMap { pair -> Pair? in
-            let shelfOwns = browser.pair(of: browser.activeID)?.first == pair.first
-                && (browser.splitAddAtTop || !browser.minimizedPanes.isEmpty)
-            return shelfOwns ? nil : pair
-        }
+        let groupIconAnchor = group
         let members = (group?.members ?? [first.id, second.id]).compactMap { browser.tab(id: $0) }
         let visibleTabs = members.filter { group?.resting.contains($0.id) != true }
         let visible = visibleTabs.first ?? first
