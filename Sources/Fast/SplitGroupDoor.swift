@@ -26,11 +26,15 @@ struct SplitGroupDoor: View {
     @FocusState private var searchingAdds: Bool
     @FocusState private var editingNameFocused: Bool
     @Environment(\.tone) private var tone
+    @Environment(\.colorScheme) private var scheme
 
     private var currentPair: Pair { browser.pair(of: pair.first) ?? pair }
     private var members: [Tab] { currentPair.members.compactMap { browser.tab(id: $0) } }
     private var candidates: [Tab] { browser.tabs.filter { !currentPair.contains($0.id) } }
     private var title: String { browser.splitTitle(currentPair) }
+    private var spaceColor: Color {
+        Color(nsColor: SpacePaint(browser.prefs).color(dark: scheme == .dark))
+    }
 
     private var matchingMembers: [Tab] {
         matching(members, query: search)
@@ -133,23 +137,28 @@ struct SplitGroupDoor: View {
                         .font(.system(size: 15, weight: .semibold))
                         .textFieldStyle(.plain)
                         .focused($editingNameFocused)
+                        .onAppear {
+                            DispatchQueue.main.async {
+                                editingNameFocused = true
+                                DispatchQueue.main.async {
+                                    guard editingNameFocused else { return }
+                                    NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
+                                }
+                            }
+                        }
                         .onSubmit(commitSplitName)
                         .onKeyPress(keys: [.escape], phases: .down) { _ in
                             cancelSplitName()
                             return .handled
                         }
-                        .padding(.horizontal, 10)
                         .frame(height: 30)
-                        .frame(maxWidth: 230, alignment: .leading)
-                        .background {
-                            FieldGlass(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                        }
+                        .frame(maxWidth: 260, alignment: .leading)
                         .accessibilityLabel("Split group name")
 
                     Button(action: commitSplitName) {
-                    Symbol("checkmark", size: 13, weight: .semibold)
+                        Symbol("checkmark", size: 13, weight: .semibold)
                             .foregroundStyle(Palette.ink)
-                        .frame(width: 28, height: 30)
+                            .frame(width: 28, height: 30)
                     }
                     .buttonStyle(.plain)
                     .modifier(SplitGroupControlHover())
@@ -159,9 +168,6 @@ struct SplitGroupDoor: View {
                         nameDraft = title
                         editingName = true
                         searchingMembers = false
-                        DispatchQueue.main.async {
-                            editingNameFocused = true
-                        }
                     } label: {
                         Text(title)
                             .font(.system(size: 15, weight: .semibold))
@@ -246,9 +252,7 @@ struct SplitGroupDoor: View {
             }
             .padding(.horizontal, 12)
             .frame(height: Self.searchHeight)
-            .background {
-                FieldGlass(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            }
+            .modifier(SplitSearchFieldSurface(focused: searchingMembers, tint: spaceColor))
 
             ScrollViewReader { scroll in
                 ScrollView {
@@ -308,9 +312,7 @@ struct SplitGroupDoor: View {
             }
             .padding(.horizontal, 12)
             .frame(height: Self.searchHeight)
-            .background {
-                FieldGlass(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            }
+            .modifier(SplitSearchFieldSurface(focused: searchingAdds, tint: spaceColor))
 
             HStack {
                 Text("OPEN TABS")
@@ -715,5 +717,23 @@ private struct SplitGroupControlHover: ViewModifier {
             .background(hovering ? Palette.ink.opacity(0.1) : .clear,
                         in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .onHover { hovering = $0 }
+    }
+}
+
+struct SplitSearchFieldSurface: ViewModifier {
+    let focused: Bool
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        let shape = Capsule()
+        content
+            .background { FieldGlass(shape: shape) }
+            .overlay {
+                if focused {
+                    shape.strokeBorder(tint.opacity(0.24), lineWidth: 4)
+                    shape.strokeBorder(tint.opacity(0.78), lineWidth: 1.5)
+                }
+            }
+            .animation(Motion.quick, value: focused)
     }
 }

@@ -101,9 +101,7 @@ struct SplitAddDoor: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background {
-                    FieldGlass(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                }
+                .modifier(SplitSearchFieldSurface(focused: searching, tint: Color(nsColor: spaceColor)))
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(tileRows.indices, id: \.self) { row in
