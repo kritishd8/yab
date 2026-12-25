@@ -24,7 +24,6 @@ struct SplitGroupDoor: View {
     @State private var highlightedAddURL = false
     @FocusState private var searchingMembers: Bool
     @FocusState private var searchingAdds: Bool
-    @FocusState private var editingNameFocused: Bool
     @Environment(\.tone) private var tone
     @Environment(\.colorScheme) private var scheme
 
@@ -114,7 +113,6 @@ struct SplitGroupDoor: View {
                 searchingMembers = false
                 searchingAdds = false
                 editingName = false
-                editingNameFocused = false
                 showingAdds = false
                 showingIconPicker = false
                 search = ""
@@ -133,36 +131,10 @@ struct SplitGroupDoor: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if editingName {
-                    TextField("Split group name", text: $nameDraft)
-                        .font(.system(size: 15, weight: .semibold))
-                        .textFieldStyle(.plain)
-                        .focused($editingNameFocused)
-                        .onAppear {
-                            DispatchQueue.main.async {
-                                editingNameFocused = true
-                                DispatchQueue.main.async {
-                                    guard editingNameFocused else { return }
-                                    NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
-                                }
-                            }
-                        }
-                        .onSubmit(commitSplitName)
-                        .onKeyPress(keys: [.escape], phases: .down) { _ in
-                            cancelSplitName()
-                            return .handled
-                        }
+                    SplitGroupNameEditor(text: $nameDraft, commit: commitSplitName, cancel: cancelSplitName)
                         .frame(height: 30)
                         .frame(maxWidth: 260, alignment: .leading)
                         .accessibilityLabel("Split group name")
-
-                    Button(action: commitSplitName) {
-                        Symbol("checkmark", size: 13, weight: .semibold)
-                            .foregroundStyle(Palette.ink)
-                            .frame(width: 28, height: 30)
-                    }
-                    .buttonStyle(.plain)
-                    .modifier(SplitGroupControlHover())
-                    .accessibilityLabel("Save split group name")
                 } else {
                     Button {
                         nameDraft = title
@@ -419,15 +391,11 @@ struct SplitGroupDoor: View {
         _ = browser.renameSplit(containing: currentPair.first,
                                 to: clean.isEmpty || clean == defaultName ? nil : clean)
         editingName = false
-        editingNameFocused = false
-        if showing { searchingMembers = true }
     }
 
     private func cancelSplitName() {
         nameDraft = title
         editingName = false
-        editingNameFocused = false
-        if showing { searchingMembers = true }
     }
 
     private func moveMemberHighlight(by step: Int) {
@@ -521,7 +489,6 @@ struct SplitGroupDoor: View {
         showingIconPicker = false
         searchingMembers = false
         searchingAdds = false
-        editingNameFocused = false
     }
 
     private func emptyState(_ text: String) -> some View {
@@ -542,6 +509,101 @@ private struct SplitGroupMark: View {
     var body: some View {
         SplitRowMarks(tabs: tabs, glyph: glyph, expanded: expanded,
                       dimSleeping: false, maxMarks: nil)
+    }
+}
+
+private struct SplitGroupNameEditor: NSViewRepresentable {
+    @Binding var text: String
+    let commit: () -> Void
+    let cancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 15, weight: .semibold)
+        field.textColor = Palette.NS.ink
+        field.cell?.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.isAutomaticTextCompletionEnabled = false
+        field.stringValue = text
+        context.coordinator.attach(field)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        if !context.coordinator.typing, field.stringValue != text { field.stringValue = text }
+    }
+
+    final class Field: NSTextField {
+        weak var coordinator: Coordinator?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            coordinator?.focusAndSelect()
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SplitGroupNameEditor
+        weak var field: Field?
+        var typing = false
+        private var finished = false
+
+        init(_ parent: SplitGroupNameEditor) { self.parent = parent }
+
+        func attach(_ field: Field) {
+            self.field = field
+            field.delegate = self
+            field.coordinator = self
+        }
+
+        func focusAndSelect() {
+            guard let field else { return }
+            DispatchQueue.main.async {
+                guard let window = field.window else { return }
+                window.makeFirstResponder(field)
+                guard let editor = field.currentEditor() as? NSTextView else { return }
+                editor.selectedTextAttributes = [
+                    .backgroundColor: NSColor(Palette.ink.opacity(0.14)),
+                    .foregroundColor: Palette.NS.ink,
+                ]
+                editor.selectAll(nil)
+            }
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField else { return }
+            typing = true
+            parent.text = field.stringValue
+            typing = false
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                finish(commit: true)
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                finish(commit: false)
+                return true
+            default:
+                return false
+            }
+        }
+
+        func controlTextDidEndEditing(_ note: Notification) { finish(commit: true) }
+
+        private func finish(commit: Bool) {
+            guard !finished else { return }
+            finished = true
+            if commit { parent.commit() } else { parent.cancel() }
+        }
     }
 }
 
@@ -729,10 +791,15 @@ struct SplitSearchFieldSurface: ViewModifier {
         content
             .background { FieldGlass(shape: shape) }
             .overlay {
-                if focused {
-                    shape.strokeBorder(tint.opacity(0.24), lineWidth: 4)
-                    shape.strokeBorder(tint.opacity(0.78), lineWidth: 1.5)
+                ZStack {
+                    shape
+                        .stroke(focused ? tint.opacity(0.3) : .clear, lineWidth: 8)
+                        .blur(radius: focused ? 5 : 0)
+                        .padding(-4)
+                    shape.strokeBorder(focused ? tint.opacity(0.85) : .clear,
+                                       lineWidth: focused ? 1.5 : 0)
                 }
+                .allowsHitTesting(false)
             }
             .animation(Motion.quick, value: focused)
     }
