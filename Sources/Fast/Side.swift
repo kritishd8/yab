@@ -3473,6 +3473,10 @@ struct PairRow: View {
     /// yet (PagedSpace) has no stage of its own to ask.
     var shown: Bool? = nil
     @State private var hoverState = RowLocalState(false)
+    /// Kept apart from the browser's selection transaction: sidebar marks
+    /// still fan when a split becomes active, even if that transaction has
+    /// animations disabled for the rest of the row.
+    @State private var markExpansion: Bool?
     /// The column's word in the AppKit column (SideRow's `columnPointed`).
     @Environment(\.columnPointed) private var columnPointed
     private var hovering: Bool {
@@ -3502,9 +3506,10 @@ struct PairRow: View {
         let on = shown ?? (browser.stagePair?.contains(first.id) == true
             || (minimized != nil && group?.contains(browser.activeID) == true))
         let pointed = hovering && !lifted
+        let marksExpanded = markExpansion ?? (on || pointed)
         GeometryReader { _ in
             HStack(spacing: 8) {
-                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, customMark: group?.customMark, expanded: on,
+                SplitRowMarks(tabs: visibleTabs, glyph: prefs.glyph, customMark: group?.customMark, expanded: marksExpanded,
                               dimSleeping: browser.storedSplit(of: first.id) == nil)
                 if browser.editingSplit == first.id {
                     TabAddressField(browser: browser, tab: first.id)
@@ -3551,6 +3556,11 @@ struct PairRow: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: SideBar.radius, style: .continuous))
         .modifier(RowHover(on: columnPointed == nil) { hovering = $0 })
+        .onChange(of: on || pointed) { _, expanded in
+            withAnimation(reduceMotion ? nil : Motion.settle) {
+                markExpansion = expanded
+            }
+        }
         .onChange(of: lifted) { _, held in if held { hovering = false; browser.glance.drop() } }
         // Between and round the chips too: the menu of the half pressed in,
         // the tab's own with the split's lines (TabMenu).

@@ -57,6 +57,13 @@ struct SplitGroupDoor: View {
         return currentPair.visible.first.flatMap { browser.tab(id: $0) }
     }
 
+    /// Check the destination side of `canCarry` before opening a URL. This
+    /// prevents creating a loose tab when this group cannot accept a pane.
+    private var canOpenAddress: Bool {
+        guard let page = pageForAdding else { return false }
+        return !page.isBlank && browser.splitFits && browser.canHost(page)
+    }
+
     var body: some View {
         Button {
             if showing {
@@ -107,16 +114,31 @@ struct SplitGroupDoor: View {
             if open {
                 highlightedMember = defaultMemberID
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    if showing { searchingMembers = true }
+                    if showing && !editingName && !showingIconPicker { searchingMembers = true }
                 }
             } else {
                 searchingMembers = false
                 searchingAdds = false
                 editingName = false
                 showingAdds = false
-                showingIconPicker = false
+                dismissIconPicker()
                 search = ""
                 addSearch = ""
+            }
+        }
+        .onReceive(IconPicking.shared.$target) { target in
+            guard target == .split(currentPair.first) else { return }
+            if !showing {
+                search = ""
+                highlightedMember = defaultMemberID
+                showing = true
+            }
+            showingIconPicker = true
+        }
+        .onChange(of: editingName) { _, editing in
+            guard !editing, showing, !showingIconPicker else { return }
+            DispatchQueue.main.async {
+                if showing && !editingName && !showingIconPicker { searchingMembers = true }
             }
         }
         .onChange(of: search) { _, _ in
@@ -169,11 +191,11 @@ struct SplitGroupDoor: View {
                 .popover(isPresented: $showingIconPicker, arrowEdge: .top) {
                     IconPicker(mark: currentPair.customMark, pick: { mark in
                         browser.setSplitMark(containing: currentPair.first, to: mark)
-                        showingIconPicker = false
+                        dismissIconPicker()
                     }, close: {
-                        showingIconPicker = false
+                        dismissIconPicker()
                     }, chooseImage: {
-                        showingIconPicker = false
+                        dismissIconPicker()
                         let first = currentPair.first
                         CustomMarks.chooseImage { mark in
                             guard let mark else { return }
@@ -307,7 +329,8 @@ struct SplitGroupDoor: View {
                     } else {
                         LazyVStack(spacing: 4) {
                             if let url = addDestinationURL {
-                                SplitGroupOpenAddressRow(url: url, highlighted: highlightedAddURL) {
+                                SplitGroupOpenAddressRow(url: url, highlighted: highlightedAddURL,
+                                                         canOpen: canOpenAddress) {
                                     openAndAdd(url)
                                 }
                                 .id("split-open-address")
@@ -406,7 +429,8 @@ struct SplitGroupDoor: View {
 
     private func moveAddHighlight(by step: Int) {
         let ids = matchingCandidates.filter(canAdd).map(\.id)
-        guard addDestinationURL != nil else {
+        let hasDestination = addDestinationURL != nil && canOpenAddress
+        guard hasDestination else {
             highlightedAddURL = false
             moveHighlight(in: ids, current: highlightedAdd, by: step) { highlightedAdd = $0 }
             return
@@ -438,7 +462,7 @@ struct SplitGroupDoor: View {
     }
 
     private func chooseHighlightedAdd() {
-        if highlightedAddURL, let url = addDestinationURL {
+        if highlightedAddURL, canOpenAddress, let url = addDestinationURL {
             openAndAdd(url)
             return
         }
@@ -448,7 +472,7 @@ struct SplitGroupDoor: View {
     }
 
     private func selectDefaultAdd() {
-        let hasDestination = addDestinationURL != nil
+        let hasDestination = addDestinationURL != nil && canOpenAddress
         highlightedAddURL = hasDestination
         highlightedAdd = hasDestination ? nil : defaultAddID
     }
@@ -474,11 +498,16 @@ struct SplitGroupDoor: View {
     }
 
     private func openAndAdd(_ url: URL) {
-        guard let page = pageForAdding else { return }
+        guard canOpenAddress, let page = pageForAdding else { return }
         dismissGroupMenus()
         addSearch = ""
         DispatchQueue.main.async {
+            guard browser.splitFits && browser.canHost(page) else { return }
             let tab = browser.open(url, foreground: false, from: page)
+            guard browser.canCarry(tab, beside: page) else {
+                browser.close(tab)
+                return
+            }
             browser.split(tab, with: page)
         }
     }
@@ -486,9 +515,15 @@ struct SplitGroupDoor: View {
     private func dismissGroupMenus() {
         showing = false
         showingAdds = false
-        showingIconPicker = false
+        dismissIconPicker()
         searchingMembers = false
         searchingAdds = false
+    }
+
+    private func dismissIconPicker() {
+        showingIconPicker = false
+        let target = IconPicking.Target.split(currentPair.first)
+        if IconPicking.shared.target == target { IconPicking.shared.target = nil }
     }
 
     private func emptyState(_ text: String) -> some View {
@@ -702,6 +737,7 @@ private struct SplitGroupTabRow: View {
 private struct SplitGroupOpenAddressRow: View {
     let url: URL
     let highlighted: Bool
+    let canOpen: Bool
     let choose: () -> Void
 
     @State private var hovering = false
@@ -744,6 +780,8 @@ private struct SplitGroupOpenAddressRow: View {
             .background(SplitPointerHoverArea { hovering = $0 })
         }
         .buttonStyle(.plain)
+        .disabled(!canOpen)
+        .opacity(canOpen ? 1 : 0.48)
         .accessibilityLabel("Open \(Address.pretty(url)) in this split")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
