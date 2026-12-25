@@ -92,8 +92,22 @@ struct Pair: Equatable, Codable {
     func other(than id: Tab.ID) -> Tab.ID { members.first { $0 != id && !resting.contains($0) } ?? (id == first ? second : first) }
 
     mutating func park(_ id: Tab.ID) {
+        park(id, at: 0)
+    }
+
+    mutating func park(_ id: Tab.ID, at slot: Int) {
         guard contains(id), !resting.contains(id) else { return }
-        if minimized == nil { minimized = id } else { parked = (parked ?? []) + [id] }
+        if minimized == nil {
+            minimized = id
+        } else if slot <= 0 {
+            parked = ([minimized].compactMap { $0 } + (parked ?? [])).filter { $0 != id }
+            minimized = id
+        } else {
+            var items = parked ?? []
+            let index = min(max(0, slot - 1), items.count)
+            items.insert(id, at: index)
+            parked = items
+        }
         syncTwoShare()
     }
 
@@ -252,6 +266,19 @@ final class SplitPreview: ObservableObject {
     /// lays it out. Built when room was made, it was a third of that
     /// frame (SplitDeck.begin).
     @Published var warm = false
+    /// A drag-only pane order. The carried pane's stage keeps its place but
+    /// fades out, leaving the live card in the slot while the other panes move.
+    @Published var panes: [Tab.ID]?
+    @Published var sizes: [CGFloat]?
+    @Published var parking: [Tab.ID]?
+    @Published var draggedPane: Tab.ID?
+
+    func clearDrag() {
+        panes = nil
+        sizes = nil
+        parking = nil
+        draggedPane = nil
+    }
 
     /// The side a lone page in front is laid in, `laid` otherwise.
     func side(_ laid: Side, alone: Bool) -> Side {
@@ -378,7 +405,8 @@ extension Browser {
     var minimizedPanes: [Tab.ID] {
         var ids = pair(of: activeID)?.resting ?? []
         if let pendingPane, pair(of: activeID)?.contains(pendingPane) == true, !ids.contains(pendingPane) {
-            ids.append(pendingPane)
+            let pendingSlot = splitPreview.parking?.firstIndex(of: pendingPane) ?? ids.count
+            ids.insert(pendingPane, at: min(max(0, pendingSlot), ids.count))
         }
         return ids
     }
@@ -388,7 +416,7 @@ extension Browser {
         splitBook.paneFlight.prepare(window: window, band: ContentView.bandHeight(sidebar: prefs.sidebar, stripAway: stripAway))
     }
 
-    func minimizePane(_ id: Tab.ID) {
+    func minimizePane(_ id: Tab.ID, at slot: Int = 0, from draggedFrame: CGRect? = nil) {
         guard splitShown, pendingPane == nil, flyingPane == nil,
               let pair = stagePair, pair.visible.contains(id), pair.visible.count > 1,
               let other = tab(id: pair.other(than: id)), let pane = tab(id: id) else { return }
@@ -404,7 +432,9 @@ extension Browser {
         }
         preparePaneFlight()
         let image: NSImage
-        if pane.note != nil {
+        if let current = splitShots[id] {
+            image = current
+        } else if pane.note != nil {
             // Notes have a translucent SwiftUI surface around their web
             // editor. A web snapshot alone loses that ground.
             image = SplitPaneFlight.placeholder(pane, size: origin.size)
@@ -416,10 +446,17 @@ extension Browser {
         // Resolve the destination from the model, before the shelf mounts.
         // A slow or failed page snapshot must never cancel the flight.
         let picture = SplitPaneFlight.picture(image, of: pane, in: self, size: origin.size)
-        let animated = splitBook.paneFlight.minimize(id, from: origin, order: pair.resting + [id], image: picture) { [weak self] in
+        var restingOrder = pair.resting.filter { $0 != id }
+        restingOrder.insert(id, at: min(max(0, slot), restingOrder.count))
+        let flightOrigin = draggedFrame.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? origin
+        let animated = splitBook.paneFlight.minimize(id, from: flightOrigin, order: restingOrder, image: picture) { [weak self] in
             self?.endPaneFlight(id)
         }
         withAnimation(Motion.reshape) {
+            // Put the in-flight card in its final slot from its first frame.
+            // Appending it temporarily to the shelf makes every existing
+            // parked card slide when the pair commits the new order.
+            splitPreview.parking = restingOrder
             pendingPane = id
             flyingPane = animated ? id : nil
         }
@@ -428,9 +465,10 @@ extension Browser {
             withAnimation(Motion.reshape) {
                 if self.activeID == id, let other { self.focus(other) }
                 if let index = self.pairs.firstIndex(where: { $0.contains(id) }) {
-                    self.pairs[index].park(id)
+                    self.pairs[index].park(id, at: slot)
                 }
                 self.pendingPane = nil
+                self.splitPreview.clearDrag()
             }
             self.rememberSplit()
         }
@@ -471,12 +509,21 @@ extension Browser {
         } else {
             destination = SplitLayout(share: restored.share).frame(for: restored.visible.first == id ? .left : .right, in: room)
         }
-        preparePaneFlight()
-        let image = splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
-        let animated = splitBook.paneFlight.restore(
-            id, to: destination, order: pair.resting,
-            image: SplitPaneFlight.picture(image, of: pane, in: self, size: destination.size)
-        ) { [weak self] in self?.endPaneFlight(id) }
+        // Clicking a shelf card restores from the shelf with the genie flight.
+        // A drag already has its own carried preview, so dropping it into the
+        // split should place the pane directly instead of starting a second
+        // flight from the parked card.
+        let animated: Bool
+        if slot == nil {
+            preparePaneFlight()
+            let image = splitShots[id] ?? SplitPaneFlight.placeholder(pane, size: destination.size)
+            animated = splitBook.paneFlight.restore(
+                id, to: destination, order: pair.resting,
+                image: SplitPaneFlight.picture(image, of: pane, in: self, size: destination.size)
+            ) { [weak self] in self?.endPaneFlight(id) }
+        } else {
+            animated = false
+        }
         flyingPane = animated ? id : nil
         withAnimation(Motion.reshape) {
             // A pinned half can also have been put down through the pin
@@ -820,7 +867,7 @@ extension Browser {
 
     /// Add a tab to the current split, keeping the group contiguous in the row.
     /// Unlike replacing a pane, adding never evicts an existing one.
-    private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool, parked: Bool = false) {
+    private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool, parked: Bool = false, parkingSlot: Int = 0) {
         guard pinPair(of: page.id) == nil, let index = pairs.firstIndex(of: group) else { return }
         let tab = carried(given)
         settleNow()
@@ -835,7 +882,7 @@ extension Browser {
         guard let pane = order.firstIndex(of: page.id) else { return }
         order.insert(tab.id, at: pane + (leading ? 0 : 1))
         next.arrange(order)
-        if parked { next.park(tab.id) }
+        if parked { next.park(tab.id, at: parkingSlot) }
         guard let at = row.firstIndex(where: { $0.id == page.id }) else { return }
         row.insert(tab, at: at + (leading ? 0 : 1))
         var still = Transaction()
@@ -852,6 +899,52 @@ extension Browser {
         }
         if !parked, !tab.wake() { tab.revive() }
         tab.touch()
+        rememberSplit()
+    }
+
+    /// Move a visible pane within its split. The pair and tab row take the
+    /// same order together so the live preview becomes the committed layout.
+    private func reorderPane(_ id: Tab.ID, in group: Pair, at slot: Int) {
+        guard let index = pairs.firstIndex(of: group), group.visible.contains(id) else { return }
+        let remainingVisible = group.visible.filter { $0 != id }
+        let destination = min(max(0, slot), remainingVisible.count)
+        var order = group.members.filter { $0 != id }
+        let insertion: Int
+        if destination < remainingVisible.count, let next = order.firstIndex(of: remainingVisible[destination]) {
+            insertion = next
+        } else if let last = remainingVisible.last, let lastIndex = order.firstIndex(of: last) {
+            insertion = lastIndex + 1
+        } else {
+            insertion = order.count
+        }
+        order.insert(id, at: insertion)
+        guard order != group.members else { return }
+        var next = group
+        next.arrange(order)
+        let positions = tabs.indices.filter { group.contains(tabs[$0].id) }
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+        var row = tabs
+        for (position, member) in zip(positions, order) {
+            if let pane = byID[member] { row[position] = pane }
+        }
+        splitBook.keeping = true
+        splitBook.staging = true
+        pairs[index] = next
+        lay(row)
+        splitBook.keeping = false
+        splitBook.staging = false
+        restage()
+        rememberSplit()
+    }
+
+    /// Reorder parked panes independently of the visible pane order.
+    private func reorderParkedPane(_ id: Tab.ID, in group: Pair, at slot: Int) {
+        guard let index = pairs.firstIndex(of: group), group.resting.contains(id) else { return }
+        var order = group.resting.filter { $0 != id }
+        order.insert(id, at: min(max(0, slot), order.count))
+        guard order != group.resting else { return }
+        pairs[index].minimized = order.first
+        pairs[index].parked = order.count > 1 ? Array(order.dropFirst()) : nil
         rememberSplit()
     }
 
@@ -1330,18 +1423,29 @@ extension Browser {
     // MARK: - a tab let go over the pages (SplitDeck)
 
     func dropSplit(_ tab: Tab, _ drop: SplitDeck.Drop) {
+        if case .park(_) = drop, stagePair?.visible.contains(tab.id) == true {
+            // Keep the live drag layout until the pane flight takes over.
+        } else {
+            splitPreview.clearDrag()
+        }
         switch drop {
         case .detach:
             detachPane(tab.id)
-        case .park:
-            if let pair = stagePair, !pair.contains(tab.id), let page = active,
+        case .park(let slot):
+            if let pair = stagePair, pair.resting.contains(tab.id) {
+                reorderParkedPane(tab.id, in: pair, at: slot)
+            } else if let pair = stagePair, pair.visible.contains(tab.id) {
+                minimizePane(tab.id, at: slot, from: SplitDeck.shared.parkingDropFrame)
+            } else if let pair = stagePair, !pair.contains(tab.id), let page = active,
                canCarry(tab, beside: page) {
-                appendPane(tab, to: pair, beside: page, leading: false, parked: true)
+                appendPane(tab, to: pair, beside: page, leading: false, parked: true, parkingSlot: slot)
             } else {
-                minimizePane(tab.id)
+                minimizePane(tab.id, at: slot)
             }
         case .insert(let slot):
-            if let pair = stagePair, !pair.contains(tab.id), canCarry(tab, beside: active ?? tab),
+            if let pair = stagePair, pair.visible.contains(tab.id) {
+                reorderPane(tab.id, in: pair, at: slot)
+            } else if let pair = stagePair, !pair.contains(tab.id), canCarry(tab, beside: active ?? tab),
                !pair.visible.isEmpty {
                 let index = min(max(0, slot), pair.visible.count)
                 let neighbor = pair.visible[min(index, pair.visible.count - 1)]
@@ -1929,15 +2033,30 @@ struct SplitLayout: Layout {
             ManySplitLayout(count: panes.count, sizes: sizes).placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
             return
         }
+        let share = panes.count == 2 && sizes.count == 2
+            ? min(Pair.most, max(Pair.least, sizes[0] / max(0.0001, sizes[0] + sizes[1])))
+            : share
         for view in subviews {
+            if panes.count == 1, view[ManySplitLayout.Pane.self] == 0,
+               view[Place.self] != .gap {
+                view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+                continue
+            }
             var side = view[Place.self]
             if let room, side == .whole, subviews.count == 1 { side = room == .left ? .right : .left }
-            let frame = frame(for: side, in: bounds)
+            if panes.count == 2, side != .gap {
+                side = view[ManySplitLayout.Pane.self] == 0 ? .left : .right
+            }
+            let frame = frame(for: side, in: bounds, share: share)
             view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
         }
     }
 
     func frame(for side: Side, in bounds: CGRect) -> CGRect {
+        frame(for: side, in: bounds, share: share)
+    }
+
+    private func frame(for side: Side, in bounds: CGRect, share: CGFloat) -> CGRect {
         // SwiftUI also places children while finding the window's minimum
         // size. That room can be narrower than the divider, including zero;
         // never hand the page a negative width during those measurements.
@@ -2114,8 +2233,28 @@ struct MinimizedSplitShelf: View {
             }
             .buttonStyle(.plain)
             .overlay { SplitShelfHandle(tab: tab, browser: browser) }
-            .opacity(browser.pendingPane == tab.id || browser.flyingPane == tab.id ? 0 : 1)
+            .opacity(browser.pendingPane == tab.id || browser.flyingPane == tab.id || browser.splitPreview.draggedPane == tab.id ? 0 : 1)
+            .animation(nil, value: browser.flyingPane == tab.id || browser.splitPreview.draggedPane == tab.id)
+            .allowsHitTesting(browser.flyingPane != tab.id && browser.splitPreview.draggedPane != tab.id)
             .onHover { hovering = $0 }
+            .task(id: hovering) {
+                guard hovering, browser.pair(of: tab.id)?.resting.contains(tab.id) == true,
+                      SplitDeck.shared.tab?.id != tab.id else { return }
+                while !Task.isCancelled, browser.pair(of: tab.id)?.resting.contains(tab.id) == true,
+                      SplitDeck.shared.tab?.id != tab.id {
+                    await withCheckedContinuation { continuation in
+                        tab.glance(width: Self.previewWidth * 2) { image in
+                            if let image,
+                               browser.pair(of: tab.id)?.resting.contains(tab.id) == true,
+                               browser.pendingPane != tab.id, browser.flyingPane != tab.id {
+                                browser.splitShots[tab.id] = image
+                            }
+                            continuation.resume()
+                        }
+                    }
+                    do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+                }
+            }
             .keyTip("Restore \(tab.label)")
             .accessibilityLabel("Restore \(tab.label)")
             .globalFrame(true) { [book = browser.splitBook, id = tab.id] frame in
@@ -2139,6 +2278,8 @@ struct SplitRoom<Content: View>: View {
         // Keep the same layout container as panes are parked or restored.
         // Switching layout types recreates the native page hosts.
         SplitLayout(share: drag.share ?? share, room: preview.room, panes: panes, sizes: drag.many ?? sizes) { content }
+            .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.88), value: panes)
+            .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.88), value: sizes)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book] in
                 let wider = book.room != $0.width
                 book.room = $0.width

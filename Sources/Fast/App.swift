@@ -921,6 +921,7 @@ final class ChatRoomWidest {
 
 struct ContentView: View {
     @ObservedObject var browser: Browser
+    @ObservedObject private var splitPreview: SplitPreview
     /// The card's edge, dragged (DevSize): the room is laid out again.
     @ObservedObject private var devSize = DevSize.shared
 
@@ -939,6 +940,11 @@ struct ContentView: View {
     @State private var chatWidest: CGFloat = .infinity
     @State private var chatRoom = ChatRoomWidest()
     @Environment(\.colorScheme) private var scheme
+
+    init(browser: Browser) {
+        self.browser = browser
+        _splitPreview = ObservedObject(wrappedValue: browser.splitPreview)
+    }
 
 
     /// The window: room at the top, one stage for the page, and the row when
@@ -1049,19 +1055,14 @@ struct ContentView: View {
                             ScrollViewReader { scroll in
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     HStack(spacing: MinimizedSplitShelf.spacing) {
-                                        ForEach(browser.minimizedPanes, id: \.self) { id in
+                                        ForEach(browser.splitPreview.parking ?? browser.minimizedPanes, id: \.self) { id in
                                             if let tab = browser.tab(id: id) {
                                                 MinimizedSplitShelf(browser: browser, tab: tab)
                                                     .id(id)
                                             }
                                         }
-                                        if browser.parkingRoom {
-                                            Color.clear
-                                                .frame(width: MinimizedSplitShelf.previewWidth, height: MinimizedSplitShelf.cardHeight)
-                                                .id("split-parking-slot")
-                                                .accessibilityHidden(true)
-                                        }
                                     }
+                                    .animation(.interactiveSpring(response: 0.20, dampingFraction: 0.88), value: browser.splitPreview.parking)
                                 }
                                 .defaultScrollAnchor(.trailing)
                                 .defaultScrollAnchor(.trailing, for: .alignment)
@@ -1073,8 +1074,8 @@ struct ContentView: View {
                                     browser.splitBook.paneFlight.shelfOrder(ids)
                                     if let last = ids.last { scroll.scrollTo(last, anchor: .trailing) }
                                 }
-                                .onChange(of: browser.parkingRoom) { _, open in
-                                    if open { withAnimation(Motion.reshape) { scroll.scrollTo("split-parking-slot", anchor: .trailing) } }
+                                .onChange(of: browser.splitPreview.parking) { _, ids in
+                                    browser.splitBook.paneFlight.shelfOrder(ids ?? browser.minimizedPanes)
                                 }
                                 .onDisappear { browser.splitBook.paneFlight.clearShelf() }
                             }
@@ -1118,24 +1119,29 @@ struct ContentView: View {
                         // ran again at every navigation for it.
                         let devHere = (!Narrow.dev || browser.devOpen || browser.devMoving) && browser.toolsFront != nil
                         DevRoom(open: devHere && browser.devOpen && !browser.devDetached, side: browser.devSide, rim: devRim, height: devSize.height, width: devSize.width) {
-                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, panes: browser.stagePair?.visible ?? [], sizes: browser.stagePair?.visibleSizes ?? [], book: browser.splitBook, measured: { browser.floorWindow() }) {
+                        let paneOrder = browser.splitPreview.panes ?? browser.stagePair?.visible ?? []
+                        let paneSizes = browser.splitPreview.sizes ?? browser.stagePair?.visibleSizes ?? []
+                        SplitRoom(drag: browser.splitDrag, preview: browser.splitPreview, share: browser.stagePair?.share ?? 0.5, panes: paneOrder, sizes: paneSizes, book: browser.splitBook, measured: { browser.floorWindow() }) {
                             // Keep each native card and note editor with its tab
                             // when the two slots exchange places.
                             ForEach(browser.stages.compactMap { $0 }, id: \.self) { id in
                                 if let tab = browser.tabs.first(where: { $0.id == id }) {
                                     half(tab)
-                                        .layoutValue(key: SplitLayout.Place.self, value: browser.side(of: id))
-                                        .layoutValue(key: ManySplitLayout.Pane.self, value: browser.stagePair?.visible.firstIndex(of: id) ?? 0)
+                                        .layoutValue(key: SplitLayout.Place.self, value: paneOrder.count == 1 && paneOrder.first == id ? .whole : paneOrder.count == 2 && paneOrder.contains(id) ? (paneOrder.first == id ? .left : .right) : browser.side(of: id))
+                                        .layoutValue(key: ManySplitLayout.Pane.self, value: paneOrder.firstIndex(of: id) ?? browser.stagePair?.visible.firstIndex(of: id) ?? 0)
+                                        .opacity(browser.splitPreview.draggedPane == id ? 0 : 1)
+                                        .animation(nil, value: browser.splitPreview.draggedPane == id)
+                                        .allowsHitTesting(browser.splitPreview.draggedPane != id)
                                         .zIndex(browser.wide == id ? 1 : 0)
                                 }
                             }
-                            if browser.splitShown && (browser.stagePair?.visible.count ?? 0) == 2 {
+                            if browser.splitShown && paneOrder.count == 2 {
                                 SplitDivider(browser: browser, drag: browser.splitDrag, flat: !laid)
                                     .layoutValue(key: SplitLayout.Place.self, value: .gap)
                                     .zIndex(2)
                             }
-                            if browser.splitShown, let panes = browser.stagePair?.visible, panes.count > 2 {
-                                ForEach(0..<(panes.count - 1), id: \.self) { index in
+                            if browser.splitShown, paneOrder.count > 2 {
+                                ForEach(0..<(paneOrder.count - 1), id: \.self) { index in
                                     ManySplitDivider(browser: browser, index: index, flat: !laid)
                                         .layoutValue(key: ManySplitLayout.Divider.self, value: index)
                                         .zIndex(2)

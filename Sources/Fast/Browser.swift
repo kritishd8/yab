@@ -270,11 +270,6 @@ final class Browser: NSObject, ObservableObject, Relaying {
     var flyingPane: Tab.ID? {
         willSet { relay.send(\.flyingPane, newValue) }
     }
-    /// The dragged pane is over the top shelf's next slot.
-    var parkingRoom = false {
-        willSet { relay.send(\.parkingRoom, newValue) }
-    }
-
     /// The tabs shown side by side, each pair in the row's order.
     var pairs: [Pair] = [] {
         willSet { relay.send(\.pairs, newValue) }
