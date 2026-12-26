@@ -447,15 +447,25 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         call("window.yabNote.append(blocks, scroll)", ["blocks": clip.blocks, "scroll": scroll])
     }
 
-    func appendImage(_ source: String, alt: String, sourceURL: String?, sourceLabel: String?) {
-        guard ready else { return }
+    func appendImage(_ source: String, alt: String, sourceURL: String?, sourceLabel: String?,
+                     completion: @escaping (NoteImageAppendResult) -> Void) {
+        guard ready, let web else { completion(.unavailable); return }
         let arguments: [String: Any] = [
             "source": source,
             "alt": alt,
             "sourceURL": sourceURL as Any? ?? NSNull(),
             "sourceLabel": sourceLabel as Any? ?? NSNull(),
         ]
-        call("window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)", arguments)
+        web.callAsyncJavaScript("window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)",
+                                arguments: arguments, in: nil, in: .page) { result in
+            guard case .success(let value) = result,
+                  let status = value as? String,
+                  let appendResult = NoteImageAppendResult(rawValue: status) else {
+                completion(.unavailable)
+                return
+            }
+            completion(appendResult)
+        }
     }
 
     func choose(_ index: Int) {

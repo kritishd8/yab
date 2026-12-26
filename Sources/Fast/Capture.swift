@@ -1122,20 +1122,26 @@ final class Capture {
                     return
                 }
                 let alt = shot.title.isEmpty ? "Screenshot" : "Screenshot of \(shot.title)"
-                let result = browser.sendCaptureToNote(data, alt: alt,
-                                                       sourceURL: citation?.0, sourceLabel: citation?.1,
-                                                       from: source, to: id)
-                guard case .sent(let destination) = result else {
-                    if case .tooLarge = result {
-                        browser.toaster.pop("Image is too large to sync in Notes", mark: "exclamationmark.triangle")
+                browser.sendCaptureToNote(data, alt: alt,
+                                          sourceURL: citation?.0, sourceLabel: citation?.1,
+                                          from: source, to: id) { [weak self, weak browser] result in
+                    guard let self, let browser else { return }
+                    guard case .sent(let destination) = result else {
+                        if case .tooLarge = result {
+                            browser.toaster.pop("Image is too large to sync in Notes", mark: "exclamationmark.triangle")
+                            return
+                        }
+                        if case .failed = result {
+                            browser.toaster.pop("Couldn’t send screenshot to Note", mark: "exclamationmark.triangle")
+                            return
+                        }
+                        browser.toaster.pop("That Note is no longer available", mark: "exclamationmark.triangle")
                         return
                     }
-                    browser.toaster.pop("That Note is no longer available", mark: "exclamationmark.triangle")
-                    return
+                    self.close(quick: true)
+                    browser.select(destination)
+                    browser.toaster.pop("Screenshot sent to Note", mark: "note.text")
                 }
-                self.close(quick: true)
-                browser.select(destination)
-                browser.toaster.pop("Screenshot sent to Note", mark: "note.text")
             }
         }
     }

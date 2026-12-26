@@ -4,7 +4,9 @@ import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
+import { Fragment, Slice } from '@tiptap/pm/model'
 import { __parseFromClipboard } from '@tiptap/pm/view'
+import { replaceFirstRemoteNoteImage } from './clipboard-image.mjs'
 import { linkModeForClick } from './link-behavior.mjs'
 import { PreviewCache } from './preview-cache.mjs'
 import { restoreMarkdown } from './initial-content.mjs'
@@ -242,12 +244,19 @@ function pastedImage(data) {
   }
   return Array.from(data?.files || []).find(file => file.type?.startsWith('image/')) || null
 }
-function insertPastedImage(source, bookmark) {
+function insertPastedImage(source, bookmark, clipboardSlice = null) {
   if (!editor || !source) return false
   let selection
   try { selection = bookmark.resolve(editor.state.doc) } catch { selection = editor.state.selection }
-  const image = editor.schema.nodes.noteImage.create({ src: source, alt: 'Pasted image', width: 72, align: 'left' })
-  const tr = editor.state.tr.setSelection(selection).replaceSelectionWith(image)
+  const tr = editor.state.tr.setSelection(selection)
+  if (clipboardSlice) {
+    const content = clipboardSlice.content.toJSON()
+    if (!replaceFirstRemoteNoteImage(content, source)) return false
+    tr.replaceSelection(new Slice(Fragment.fromJSON(editor.schema, content), clipboardSlice.openStart, clipboardSlice.openEnd))
+  } else {
+    const image = editor.schema.nodes.noteImage.create({ src: source, alt: 'Pasted image', width: 72, align: 'left' })
+    tr.replaceSelectionWith(image)
+  }
   if (!fitsSyncedNote(tr.doc)) {
     send({ type: 'imageTooLarge' })
     return false
@@ -260,7 +269,7 @@ function fitsSyncedNote(doc) {
   const bytes = new TextEncoder().encode(JSON.stringify(doc.toJSON())).length
   return 'yab-doc-v1:'.length + Math.ceil(bytes / 3) * 4 <= MAX_NOTE_SYNC_BYTES
 }
-function readPastedImage(file, bookmark) {
+function readPastedImage(file, bookmark, clipboardSlice = null) {
   if (file.size > MAX_NOTE_SYNC_BYTES) {
     send({ type: 'imageTooLarge' })
     return
@@ -268,7 +277,7 @@ function readPastedImage(file, bookmark) {
   const reader = new FileReader()
   reader.onload = () => {
     if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
-      insertPastedImage(reader.result, bookmark)
+      insertPastedImage(reader.result, bookmark, clipboardSlice)
     }
   }
   reader.readAsDataURL(file)
@@ -814,7 +823,8 @@ window.yabNote = {
         handlePaste(view, event) {
           const data = event.clipboardData
           const html = data?.getData('text/html') || ''
-          const file = html ? null : pastedImage(data)
+          const clipboardImage = pastedImage(data)
+          const file = html ? null : clipboardImage
           if (file) {
             event.preventDefault()
             readPastedImage(file, view.state.selection.getBookmark())
@@ -824,9 +834,18 @@ window.yabNote = {
           if (html) {
             const slice = __parseFromClipboard(view, plain, html, false, view.state.selection.$from)
             let containsImage = false
+            let containsRemoteImage = false
             slice.content.descendants(node => {
-              if (node.type.name === 'noteImage') containsImage = true
+              if (node.type.name === 'noteImage') {
+                containsImage = true
+                if (typeof node.attrs.src === 'string' && !node.attrs.src.startsWith('data:')) containsRemoteImage = true
+              }
             })
+            if (clipboardImage && containsRemoteImage) {
+              event.preventDefault()
+              readPastedImage(clipboardImage, view.state.selection.getBookmark(), slice)
+              return true
+            }
             if (containsImage && !fitsSyncedNote(view.state.tr.replaceSelection(slice).doc)) {
               event.preventDefault()
               send({ type: 'imageTooLarge' })
@@ -932,7 +951,7 @@ window.yabNote = {
     }))
   },
   appendImage(source, alt, sourceURL, sourceLabel) {
-    if (!editor || !source) return false
+    if (!editor || !source) return 'unavailable'
     const attrs = { src: source, alt: alt || 'Screenshot', width: 72, align: 'left' }
     if (sourceURL) attrs.sourceURL = sourceURL
     if (sourceLabel) attrs.sourceLabel = sourceLabel
@@ -942,16 +961,13 @@ window.yabNote = {
       editor.schema.nodes.paragraph.create(),
     ]
     const tr = editor.state.tr.insert(editor.state.doc.content.size, blocks)
-    if (!fitsSyncedNote(tr.doc)) {
-      send({ type: 'imageTooLarge' })
-      return false
-    }
+    if (!fitsSyncedNote(tr.doc)) return 'tooLarge'
     editor.view.dispatch(tr.scrollIntoView())
     editor.view.focus()
     requestAnimationFrame(() => requestAnimationFrame(() => {
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
     }))
-    return true
+    return 'sent'
   },
   exportMarkdown(action) { if (editor) send({ type: 'markdown', action, text: editor.getMarkdown() }) },
   choose(index) { runSlash(index) },

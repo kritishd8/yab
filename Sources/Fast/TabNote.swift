@@ -48,6 +48,13 @@ enum NoteCaptureResult {
     case sent(Tab)
     case tooLarge
     case unavailable
+    case failed
+}
+
+enum NoteImageAppendResult: String, Equatable {
+    case sent
+    case tooLarge
+    case unavailable
 }
 
 /// A note has its own tab identity. Its address is local and never loaded by a web engine.
@@ -295,7 +302,8 @@ final class TabNote {
     /// Store a capture as an embedded PNG in the note document if the note
     /// will still fit in one sync record.
     @discardableResult
-    func appendImage(_ data: Data, alt: String, sourceURL: String? = nil, sourceLabel: String? = nil) -> Bool {
+    func appendImage(_ data: Data, alt: String, sourceURL: String? = nil, sourceLabel: String? = nil,
+                     completion: ((NoteImageAppendResult) -> Void)? = nil) -> Bool {
         guard !data.isEmpty, data.count <= Self.maximumSyncedDocumentBytes else { return false }
         let source = "data:image/png;base64," + data.base64EncodedString()
         var imageAttrs: [String: Any] = [
@@ -321,14 +329,15 @@ final class TabNote {
         guard let candidate = appendedDocument(blocks, startingText: startingText),
               Self.fitsSyncRecord(candidate.json) else { return false }
 
-        if richData != nil {
-            self.richData = nil
-            text = startingText
-        }
         if let editor, editor.ready {
-            editor.appendImage(source, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
+            editor.appendImage(source, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel) { result in completion?(result) }
         } else {
+            if richData != nil {
+                self.richData = nil
+                text = startingText
+            }
             changed(document: candidate.json, plain: Self.plainText(candidate.object), html: "")
+            completion?(.sent)
         }
         return true
     }
@@ -376,13 +385,21 @@ extension Browser {
 
     @discardableResult
     func sendCaptureToNote(_ data: Data, alt: String, sourceURL: String?, sourceLabel: String?,
-                           from source: Tab, to id: UUID) -> NoteCaptureResult {
+                           from source: Tab, to id: UUID, completion: @escaping (NoteCaptureResult) -> Void) {
         guard !data.isEmpty,
               noteDestinations(for: source).contains(where: { $0.id == id }),
               let destination = tabs.first(where: { $0.id == id }),
-              let note = destination.note else { return .unavailable }
-        guard note.appendImage(data, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel) else { return .tooLarge }
-        return .sent(destination)
+              let note = destination.note else { completion(.unavailable); return }
+        guard note.appendImage(data, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel, completion: { result in
+            switch result {
+            case .sent: completion(.sent(destination))
+            case .tooLarge: completion(.tooLarge)
+            case .unavailable: completion(.failed)
+            }
+        }) else {
+            completion(.tooLarge)
+            return
+        }
     }
 
     func sendToNote(_ text: String, from source: Tab, link: Bool, to id: UUID) {
