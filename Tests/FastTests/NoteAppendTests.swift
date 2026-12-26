@@ -1,4 +1,5 @@
 import Foundation
+import SyncKit
 import Testing
 @testable import Fast
 
@@ -42,5 +43,28 @@ struct NoteAppendTests {
         let original = try #require((blocks.first?["content"] as? [[String: Any]])?.first)
         #expect(original["text"] as? String == "**literal**")
         #expect((original["marks"] as? [[String: String]])?.first?["type"] == "italic")
+    }
+
+    @Test func screenshotImagesStayWithinOneSyncRecord() throws {
+        SyncShapes.register()
+        let note = TabNote(text: "Draft")
+        #expect(note.appendImage(Data(repeating: 0x5a, count: 34_000), alt: "Screenshot"))
+        let entry = Session.Entry(url: NotePage.url(UUID()).absoluteString, title: "Draft", kept: true,
+                                  id: "note-with-image", note: note.saved)
+        let space = UUID()
+        let fields = SyncShapes.rows([space: Session.Shape(tabs: [entry], active: 0)], orders: [:]).tabs
+        let journal = try Journal(path: nil, device: "note-image-test")
+        try journal.reconcile(SyncShapes.tab, fields)
+        let record = try #require(journal.all(SyncShapes.tab).first)
+        let sealed = try Seal.make().seal(record)
+        #expect(sealed.base64EncodedString().utf8.count < 96 * 1024)
+    }
+
+    @Test func anImageThatWouldBreakNoteSyncIsRejectedWithoutChangingTheNote() throws {
+        let note = TabNote(text: "Keep this draft")
+        let before = note.saved
+        #expect(!note.appendImage(Data(repeating: 0x5a, count: 80_000), alt: "Too large"))
+        #expect(note.saved == before)
+        #expect(note.text == "Keep this draft")
     }
 }

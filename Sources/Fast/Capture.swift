@@ -1122,9 +1122,14 @@ final class Capture {
                     return
                 }
                 let alt = shot.title.isEmpty ? "Screenshot" : "Screenshot of \(shot.title)"
-                guard let destination = browser.sendCaptureToNote(data, alt: alt,
-                                                                    sourceURL: citation?.0, sourceLabel: citation?.1,
-                                                                    from: source, to: id) else {
+                let result = browser.sendCaptureToNote(data, alt: alt,
+                                                       sourceURL: citation?.0, sourceLabel: citation?.1,
+                                                       from: source, to: id)
+                guard case .sent(let destination) = result else {
+                    if case .tooLarge = result {
+                        browser.toaster.pop("Image is too large to sync in Notes", mark: "exclamationmark.triangle")
+                        return
+                    }
                     browser.toaster.pop("That Note is no longer available", mark: "exclamationmark.triangle")
                     return
                 }

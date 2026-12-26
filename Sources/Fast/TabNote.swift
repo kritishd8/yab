@@ -44,6 +44,12 @@ struct NoteDestination: Equatable {
     let title: String
 }
 
+enum NoteCaptureResult {
+    case sent(Tab)
+    case tooLarge
+    case unavailable
+}
+
 /// A note has its own tab identity. Its address is local and never loaded by a web engine.
 enum NotePage {
     static func url(_ id: UUID) -> URL {
@@ -140,6 +146,10 @@ struct TextNoteFile {
 final class TabNote {
     private static let richPrefix = "yab-rtf-v1:"
     private static let documentPrefix = "yab-doc-v1:"
+    /// Keep the encoded note small enough that SyncKit's sealed record stays
+    /// below the sync server's 96 KiB per-record limit, with room for its
+    /// other tab fields and the authenticated-encryption envelope.
+    static let maximumSyncedDocumentBytes = 64 * 1024
     // Read the current content of notes saved with the former history format.
     private static let legacyPrefix = "yab-note-v2:"
     private struct LegacyStored: Decodable {
@@ -282,19 +292,12 @@ final class TabNote {
         appendBlocks(blocks)
     }
 
-    /// Store a capture as an embedded PNG in the note document.
-    func appendImage(_ data: Data, alt: String, sourceURL: String? = nil, sourceLabel: String? = nil) {
-        guard !data.isEmpty else { return }
+    /// Store a capture as an embedded PNG in the note document if the note
+    /// will still fit in one sync record.
+    @discardableResult
+    func appendImage(_ data: Data, alt: String, sourceURL: String? = nil, sourceLabel: String? = nil) -> Bool {
+        guard !data.isEmpty, data.count <= Self.maximumSyncedDocumentBytes else { return false }
         let source = "data:image/png;base64," + data.base64EncodedString()
-        if let editor, editor.ready {
-            editor.appendImage(source, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
-            return
-        }
-        if let richData,
-           let existing = try? NSAttributedString(data: richData, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
-            self.richData = nil
-            text = existing.string
-        }
         var imageAttrs: [String: Any] = [
             "src": source,
             "alt": alt,
@@ -306,28 +309,58 @@ final class TabNote {
         let blocks: [[String: Any]] = [[
             "type": "paragraph",
             "content": [["type": "noteImage", "attrs": imageAttrs]]
-        ]]
-        appendBlocks(blocks)
+        ], ["type": "paragraph"]]
+
+        let startingText: String
+        if let richData,
+           let existing = try? NSAttributedString(data: richData, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            startingText = existing.string
+        } else {
+            startingText = text
+        }
+        guard let candidate = appendedDocument(blocks, startingText: startingText),
+              Self.fitsSyncRecord(candidate.json) else { return false }
+
+        if richData != nil {
+            self.richData = nil
+            text = startingText
+        }
+        if let editor, editor.ready {
+            editor.appendImage(source, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
+        } else {
+            changed(document: candidate.json, plain: Self.plainText(candidate.object), html: "")
+        }
+        return true
     }
 
     private func appendBlocks(_ blocks: [[String: Any]]) {
+        guard let candidate = appendedDocument(blocks, startingText: text) else { return }
+        changed(document: candidate.json, plain: Self.plainText(candidate.object), html: "")
+    }
+
+    private func appendedDocument(_ blocks: [[String: Any]], startingText: String) -> (object: [String: Any], json: String)? {
         var doc: [String: Any]
         if let document, let data = document.data(using: .utf8),
            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             doc = existing
-        } else if text.isEmpty {
+        } else if startingText.isEmpty {
             doc = ["type": "doc"]
         } else {
             // Until the first editor update, the original text is Markdown.
             // Keep it intact in the first block for the editor's parser.
             // Appended paragraphs and clips are already literal document nodes.
-            let source: [String: Any] = ["type": "paragraph", "content": [["type": "text", "text": text]]]
+            let source: [String: Any] = ["type": "paragraph", "content": [["type": "text", "text": startingText]]]
             doc = ["type": "doc", "yabMarkdown": true, "content": [source]]
         }
         doc["content"] = (doc["content"] as? [[String: Any]] ?? []) + blocks
         guard let data = try? JSONSerialization.data(withJSONObject: doc),
-              let json = String(data: data, encoding: .utf8) else { return }
-        changed(document: json, plain: Self.plainText(doc), html: "")
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return (doc, json)
+    }
+
+    private static func fitsSyncRecord(_ document: String) -> Bool {
+        let documentBase64Bytes = ((document.utf8.count + 2) / 3) * 4
+        return documentPrefix.utf8.count + documentBase64Bytes <= maximumSyncedDocumentBytes
     }
 }
 
@@ -343,13 +376,13 @@ extension Browser {
 
     @discardableResult
     func sendCaptureToNote(_ data: Data, alt: String, sourceURL: String?, sourceLabel: String?,
-                           from source: Tab, to id: UUID) -> Tab? {
+                           from source: Tab, to id: UUID) -> NoteCaptureResult {
         guard !data.isEmpty,
               noteDestinations(for: source).contains(where: { $0.id == id }),
               let destination = tabs.first(where: { $0.id == id }),
-              let note = destination.note else { return nil }
-        note.appendImage(data, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
-        return destination
+              let note = destination.note else { return .unavailable }
+        guard note.appendImage(data, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel) else { return .tooLarge }
+        return .sent(destination)
     }
 
     func sendToNote(_ text: String, from source: Tab, link: Bool, to id: UUID) {

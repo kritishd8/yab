@@ -449,9 +449,12 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     func appendImage(_ source: String, alt: String, sourceURL: String?, sourceLabel: String?) {
         guard ready else { return }
-        var arguments: [String: Any] = ["source": source, "alt": alt]
-        if let sourceURL { arguments["sourceURL"] = sourceURL }
-        if let sourceLabel { arguments["sourceLabel"] = sourceLabel }
+        let arguments: [String: Any] = [
+            "source": source,
+            "alt": alt,
+            "sourceURL": sourceURL as Any? ?? NSNull(),
+            "sourceLabel": sourceLabel as Any? ?? NSNull(),
+        ]
         call("window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)", arguments)
     }
 
@@ -551,6 +554,8 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
             toaster?.pop("Link copied", mark: "doc.on.doc")
+        case "imageTooLarge":
+            toaster?.pop("Image is too large to sync in Notes", mark: "exclamationmark.triangle")
         case "ready":
             ready = true
             sendAppearance()

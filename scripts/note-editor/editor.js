@@ -4,10 +4,13 @@ import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
+import { __parseFromClipboard } from '@tiptap/pm/view'
+import { linkModeForClick } from './link-behavior.mjs'
 import { PreviewCache } from './preview-cache.mjs'
 import { restoreMarkdown } from './initial-content.mjs'
 
 const send = value => window.webkit.messageHandlers.note.postMessage(value)
+const MAX_NOTE_SYNC_BYTES = 64 * 1024
 let editor
 let slash = null
 let chosen = 0
@@ -62,7 +65,10 @@ let hoveredLink = null
 let editingLink = null
 let hoverTimer = null
 let hoverSubscription = null
-function openNoteLink(url) { send({ type: 'openLink', url }) }
+function openNoteLink(url, event) {
+  const mode = linkModeForClick(event, peekModifier)
+  send({ type: 'openLink', url, ...(mode === 'peek' ? { mode } : {}) })
+}
 function placeLinkPopup(popup, anchor) {
   popup.hidden = false
   const rect = anchor.getBoundingClientRect()
@@ -200,7 +206,7 @@ document.addEventListener('click', event => {
   event.preventDefault()
   event.stopPropagation()
   hideLinkHover()
-  openNoteLink(url)
+  openNoteLink(url, event)
 }, true)
 document.addEventListener('auxclick', event => {
   const anchor = event.target.closest?.('.tiptap a[href]')
@@ -210,7 +216,7 @@ document.addEventListener('auxclick', event => {
   event.preventDefault()
   event.stopPropagation()
   hideLinkHover()
-  openNoteLink(url)
+  openNoteLink(url, event)
 }, true)
 document.addEventListener('dragstart', event => {
   const anchor = event.target.closest?.('.tiptap a[href]')
@@ -237,15 +243,28 @@ function pastedImage(data) {
   return Array.from(data?.files || []).find(file => file.type?.startsWith('image/')) || null
 }
 function insertPastedImage(source, bookmark) {
-  if (!editor || !source) return
+  if (!editor || !source) return false
   let selection
   try { selection = bookmark.resolve(editor.state.doc) } catch { selection = editor.state.selection }
-  editor.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, {
-    type: 'noteImage',
-    attrs: { src: source, alt: 'Pasted image', width: 72, align: 'left' },
-  }).run()
+  const image = editor.schema.nodes.noteImage.create({ src: source, alt: 'Pasted image', width: 72, align: 'left' })
+  const tr = editor.state.tr.setSelection(selection).replaceSelectionWith(image)
+  if (!fitsSyncedNote(tr.doc)) {
+    send({ type: 'imageTooLarge' })
+    return false
+  }
+  editor.view.dispatch(tr.scrollIntoView())
+  editor.view.focus()
+  return true
+}
+function fitsSyncedNote(doc) {
+  const bytes = new TextEncoder().encode(JSON.stringify(doc.toJSON())).length
+  return 'yab-doc-v1:'.length + Math.ceil(bytes / 3) * 4 <= MAX_NOTE_SYNC_BYTES
 }
 function readPastedImage(file, bookmark) {
+  if (file.size > MAX_NOTE_SYNC_BYTES) {
+    send({ type: 'imageTooLarge' })
+    return
+  }
   const reader = new FileReader()
   reader.onload = () => {
     if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
@@ -348,7 +367,7 @@ const LinkPreview = Node.create({
         const activate = event => {
           event.preventDefault()
           event.stopPropagation()
-          openNoteLink(attrs.url)
+          openNoteLink(attrs.url, event)
         }
         title.onclick = activate
         title.onauxclick = event => { if (event.button === 1) activate(event) }
@@ -794,20 +813,26 @@ window.yabNote = {
         attributes: { 'aria-label': 'Note content', spellcheck: 'true' },
         handlePaste(view, event) {
           const data = event.clipboardData
-          const file = pastedImage(data)
+          const html = data?.getData('text/html') || ''
+          const file = html ? null : pastedImage(data)
           if (file) {
             event.preventDefault()
             readPastedImage(file, view.state.selection.getBookmark())
             return true
           }
-          const html = data?.getData('text/html') || ''
-          const htmlImage = html && new DOMParser().parseFromString(html, 'text/html').querySelector('img[src^="data:image/"]')
-          if (htmlImage) {
-            event.preventDefault()
-            insertPastedImage(htmlImage.getAttribute('src'), view.state.selection.getBookmark())
-            return true
+          const plain = data?.getData('text/plain') || ''
+          if (html) {
+            const slice = __parseFromClipboard(view, plain, html, false, view.state.selection.$from)
+            let containsImage = false
+            slice.content.descendants(node => {
+              if (node.type.name === 'noteImage') containsImage = true
+            })
+            if (containsImage && !fitsSyncedNote(view.state.tr.replaceSelection(slice).doc)) {
+              event.preventDefault()
+              send({ type: 'imageTooLarge' })
+              return true
+            }
           }
-          const plain = data?.getData('text/plain')
           const url = plain && webURL(plain)
           if (url && view.state.selection.empty && !view.state.selection.$from.parent.textContent) {
             event.preventDefault()
@@ -849,7 +874,7 @@ window.yabNote = {
           if (!url) { event.preventDefault(); return true }
           event.preventDefault()
           hideLinkHover()
-          openNoteLink(url)
+          openNoteLink(url, event)
           return true
         }, dragover(view, event) {
           const types = Array.from(event.dataTransfer?.types || [])
@@ -907,17 +932,26 @@ window.yabNote = {
     }))
   },
   appendImage(source, alt, sourceURL, sourceLabel) {
-    if (!editor || !source) return
+    if (!editor || !source) return false
     const attrs = { src: source, alt: alt || 'Screenshot', width: 72, align: 'left' }
     if (sourceURL) attrs.sourceURL = sourceURL
     if (sourceLabel) attrs.sourceLabel = sourceLabel
-    editor.commands.insertContentAt(editor.state.doc.content.size, [
-      { type: 'paragraph', content: [{ type: 'noteImage', attrs }] },
-      { type: 'paragraph' },
-    ])
+    const image = editor.schema.nodes.noteImage.create(attrs)
+    const blocks = [
+      editor.schema.nodes.paragraph.create(null, image),
+      editor.schema.nodes.paragraph.create(),
+    ]
+    const tr = editor.state.tr.insert(editor.state.doc.content.size, blocks)
+    if (!fitsSyncedNote(tr.doc)) {
+      send({ type: 'imageTooLarge' })
+      return false
+    }
+    editor.view.dispatch(tr.scrollIntoView())
+    editor.view.focus()
     requestAnimationFrame(() => requestAnimationFrame(() => {
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
     }))
+    return true
   },
   exportMarkdown(action) { if (editor) send({ type: 'markdown', action, text: editor.getMarkdown() }) },
   choose(index) { runSlash(index) },
