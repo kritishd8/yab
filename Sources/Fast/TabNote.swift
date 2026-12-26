@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Observation
+import UniformTypeIdentifiers
 
 struct NoteClip: Equatable {
     let text: String
@@ -51,6 +52,55 @@ enum NotePage {
 
     static func matches(_ url: URL?) -> Bool {
         url?.scheme == "yab-note" && url?.host == "note"
+    }
+}
+
+/// Text files opened in Yab become editable note tabs. Markdown keeps its
+/// formatting; other text formats enter as literal lines in the same editor.
+struct TextNoteFile {
+    let url: URL
+    let contents: String
+    let isMarkdown: Bool
+
+    private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx"]
+    private static let textExtensions: Set<String> = [
+        "txt", "text", "log", "csv", "tsv", "json", "jsonl", "ndjson", "yaml", "yml", "toml",
+        "xml", "ini", "cfg", "conf", "properties", "env", "diff", "patch", "sh", "bash", "zsh",
+        "fish", "js", "mjs", "cjs", "ts", "tsx", "jsx", "css", "swift", "py", "rb", "go", "rs",
+        "java", "c", "h", "cc", "cpp", "hpp", "sql", "php", "pl", "r"
+    ]
+
+    static func read(_ url: URL) -> TextNoteFile? {
+        guard url.isFileURL else { return nil }
+        let ext = url.pathExtension.lowercased()
+        let markdown = markdownExtensions.contains(ext)
+        let type = UTType(filenameExtension: ext)
+        guard markdown || textExtensions.contains(ext) || type?.conforms(to: .plainText) == true ||
+                type?.conforms(to: .sourceCode) == true || type?.conforms(to: .json) == true ||
+                type?.conforms(to: .xml) == true,
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              var contents = [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian,
+                              .windowsCP1252, .isoLatin1].lazy.compactMap({ String(data: data, encoding: $0) }).first
+        else { return nil }
+        if contents.first == "\u{FEFF}" { contents.removeFirst() }
+        return TextNoteFile(url: url, contents: contents, isMarkdown: markdown)
+    }
+
+    @MainActor
+    func makeNote() -> TabNote {
+        guard !isMarkdown else { return TabNote(text: contents) }
+        let normalized = contents.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let paragraphs: [[String: Any]] = normalized.components(separatedBy: "\n").map { line in
+            guard !line.isEmpty else { return ["type": "paragraph"] }
+            return ["type": "paragraph", "content": [["type": "text", "text": line]]]
+        }
+        let document: [String: Any] = ["type": "doc", "content": paragraphs]
+        guard let data = try? JSONSerialization.data(withJSONObject: document),
+              let json = String(data: data, encoding: .utf8) else { return TabNote(text: contents) }
+        let note = TabNote()
+        note.changed(document: json, plain: normalized, html: "")
+        return note
     }
 }
 

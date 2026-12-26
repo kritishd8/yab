@@ -5850,6 +5850,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// opens after it come after it.
     /// `userLink`: a person opened this link, for its video on first display.
     func open(_ url: URL, foreground: Bool, atEnd: Bool = false, from source: Tab? = nil, shy: Bool = false, linked: Bool = false, backToSource: Bool = true, into nest: Nest? = nil, rowNow: Bool = false, userLink: Bool = false) -> Tab {
+        if let document = TextNoteFile.read(url) {
+            return openTextNote(document, foreground: foreground, atEnd: atEnd, from: source, shy: shy)
+        }
         // An extension's own page is served only to a view built from that
         // extension's configuration.
         let url = Browser.page(url)
@@ -5964,6 +5967,42 @@ final class Browser: NSObject, ObservableObject, Relaying {
         return tab
     }
 
+    /// A local text document is a note tab, with the same row placement and
+    /// foreground choice as a page opened from the browser.
+    @discardableResult
+    private func openTextNote(_ document: TextNoteFile, foreground: Bool, atEnd: Bool = false,
+                              from source: Tab? = nil, shy: Bool = false, reuseActive: Bool = false) -> Tab {
+        if foreground, reuseActive, let active, !active.floating {
+            installNote(document.makeNote(), on: active)
+            editing = false
+            typed = ""
+            rememberSession()
+            return active
+        }
+        if foreground, let active, active.isBlank, active.note == nil, typed.isEmpty, !active.floating {
+            installNote(document.makeNote(), on: active)
+            active.from = source?.id
+            editing = false
+            typed = ""
+            rememberSession()
+            return active
+        }
+
+        let privateTab = windowPurpose == .privateOnly || source?.shy == true || shy || privateBrowsing
+        let tab = Tab(shy: privateTab, configuration: privateTab
+                      ? Web.configuration(shy: true, store: source?.store)
+                      : configuration(for: NotePage.url(UUID())))
+        prepare(tab)
+        installNote(document.makeNote(), on: tab)
+        tab.from = source?.id
+        var row = tabs
+        let landing = atEnd ? row.count : Browser.askedLanding(count: row.count, keptEnd: keptEnd, strip: !prefs.sidebar)
+        row.insert(tab, at: min(max(0, landing), row.count))
+        lay(row)
+        if foreground { select(tab) } else { rememberSession() }
+        return tab
+    }
+
     /// An address from before extensions moved to chrome-extension://, as
     /// it is now; any other, as it is.
     static func page(_ url: URL) -> URL {
@@ -6054,6 +6093,10 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// the page rather than staying behind as an empty one; otherwise the
     /// page gets a tab of its own, in front.
     func arrive(_ url: URL) {
+        if let document = TextNoteFile.read(url) {
+            _ = openTextNote(document, foreground: true)
+            return
+        }
         if let active, active.isBlank, typed.isEmpty, !active.floating {
             active.go(to: url)
             editing = false
@@ -6067,6 +6110,16 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// a new one behind with ⌘ held or the middle button, in front with ⇧⌘;
     /// and into one in front when the tab you are on is playing in the float.
     func visit(_ url: URL, middle: Bool = false) {
+        if let document = TextNoteFile.read(url) {
+            let event = NSApp.currentEvent
+            if let front = Browser.beside(event) ?? (middle ? event?.modifierFlags.contains(.shift) == true : nil) {
+                let opened = openTextNote(document, foreground: front, from: active)
+                if !front { sayBehind(opened, url, from: active) }
+            } else {
+                _ = openTextNote(document, foreground: true, reuseActive: true)
+            }
+            return
+        }
         let event = NSApp.currentEvent
         if let front = Browser.beside(event) ?? (middle ? event?.modifierFlags.contains(.shift) == true : nil) {
             let opened = open(url, foreground: front, from: active)

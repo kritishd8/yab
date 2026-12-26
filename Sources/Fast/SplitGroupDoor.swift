@@ -3,10 +3,12 @@ import SwiftUI
 /// A compact group chip in the parking shelf, with the group menu and its
 /// two anchored submenus kept in the same popover hierarchy.
 struct SplitGroupDoor: View {
-    private static let menuWidth: CGFloat = 384
-    private static let searchHeight: CGFloat = 34
-    fileprivate static let rowHeight: CGFloat = 48
-    private static let rowStride: CGFloat = 52
+    fileprivate static let menuWidth: CGFloat = 384
+    fileprivate static let searchHeight: CGFloat = 34
+    fileprivate static let rowHeight: CGFloat = 72
+    fileprivate static let rowStride: CGFloat = 76
+    fileprivate static let minimumListHeight: CGFloat = 320
+    fileprivate static let maximumListHeight: CGFloat = 420
 
     let browser: Browser
     let pair: Pair
@@ -37,6 +39,25 @@ struct SplitGroupDoor: View {
 
     private var matchingMembers: [Tab] {
         matching(members, query: search)
+    }
+
+    private var recentSplitTabs: [Browser.Ghost] {
+        browser.recentlyClosedSplitTabs(connectedTo: currentPair.first)
+    }
+
+    private var matchingRecentTabs: [Browser.Ghost] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return recentSplitTabs }
+        return recentSplitTabs.filter {
+            [$0.label, $0.title, $0.url.host() ?? "", $0.url.absoluteString]
+                .contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private var matchingItemCount: Int { matchingMembers.count + matchingRecentTabs.count }
+
+    private var listHeight: CGFloat {
+        min(Self.maximumListHeight, max(Self.minimumListHeight, CGFloat(matchingItemCount) * Self.rowStride))
     }
 
     private var matchingCandidates: [Tab] {
@@ -236,9 +257,9 @@ struct SplitGroupDoor: View {
 
             ScrollViewReader { scroll in
                 ScrollView {
-                    if matchingMembers.isEmpty {
+                    if matchingItemCount == 0 {
                         emptyState("No tabs in this split")
-                            .frame(height: 72)
+                            .frame(maxWidth: .infinity, minHeight: Self.minimumListHeight, alignment: .topLeading)
                     } else {
                         LazyVStack(spacing: 4) {
                             ForEach(matchingMembers, id: \.id) { tab in
@@ -250,10 +271,18 @@ struct SplitGroupDoor: View {
                                 }
                                 .id(tab.id)
                             }
+                            ForEach(matchingRecentTabs) { ghost in
+                                SplitGroupRecentTabRow(ghost: ghost,
+                                                       highlighted: highlightedMember == ghost.id,
+                                                       shy: browser.privateBrowsing) {
+                                    reopenRecent(ghost)
+                                }
+                                .id(ghost.id)
+                            }
                         }
                     }
                 }
-                .frame(height: min(max(60, CGFloat(matchingMembers.count) * Self.rowStride), 320))
+                .frame(height: listHeight)
                 .scrollIndicators(.automatic)
                 .onChange(of: highlightedMember) { _, id in
                     guard let id else { return }
@@ -293,19 +322,6 @@ struct SplitGroupDoor: View {
             .padding(.horizontal, 12)
             .frame(height: Self.searchHeight)
             .modifier(SplitSearchFieldSurface(focused: searchingAdds, tint: spaceColor))
-
-            HStack {
-                Text("OPEN TABS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.7)
-                    .foregroundStyle(Palette.muted)
-                Spacer()
-                Text("\(matchingCandidates.count)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Palette.muted)
-            }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
 
             ScrollViewReader { scroll in
                 ScrollView {
@@ -373,7 +389,9 @@ struct SplitGroupDoor: View {
     }
 
     private var defaultMemberID: Tab.ID? {
-        matchingMembers.first(where: { $0.id == browser.activeID })?.id ?? matchingMembers.first?.id
+        matchingMembers.first(where: { $0.id == browser.activeID })?.id
+            ?? matchingMembers.first?.id
+            ?? matchingRecentTabs.first?.id
     }
 
     private var defaultAddID: Tab.ID? {
@@ -416,7 +434,7 @@ struct SplitGroupDoor: View {
     }
 
     private func moveMemberHighlight(by step: Int) {
-        moveHighlight(in: matchingMembers.map(\.id), current: highlightedMember, by: step) {
+        moveHighlight(in: matchingMembers.map(\.id) + matchingRecentTabs.map(\.id), current: highlightedMember, by: step) {
             highlightedMember = $0
         }
     }
@@ -451,8 +469,11 @@ struct SplitGroupDoor: View {
     }
 
     private func chooseHighlightedMember() {
-        guard let tab = matchingMembers.first(where: { $0.id == highlightedMember }) ?? matchingMembers.first else { return }
-        focus(tab)
+        if let tab = matchingMembers.first(where: { $0.id == highlightedMember }) {
+            focus(tab)
+        } else if let ghost = matchingRecentTabs.first(where: { $0.id == highlightedMember }) {
+            reopenRecent(ghost)
+        }
     }
 
     private func chooseHighlightedAdd() {
@@ -479,6 +500,17 @@ struct SplitGroupDoor: View {
             } else {
                 browser.focus(tab)
             }
+        }
+    }
+
+    private func reopenRecent(_ ghost: Browser.Ghost) {
+        guard let page = pageForAdding else { return }
+        showing = false
+        DispatchQueue.main.async {
+            browser.reopen(ghost)
+            guard let restored = browser.active, restored.id != page.id,
+                  browser.tabs.contains(where: { $0.id == page.id }) else { return }
+            browser.split(restored, with: page)
         }
     }
 
@@ -525,6 +557,247 @@ struct SplitGroupDoor: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
+    }
+}
+
+/// A Note keeps its split's recent pages reachable after the split has
+/// dissolved. The chip only appears while the Note is the sole page in view.
+struct NoteSplitHistoryDoor: View {
+    let browser: Browser
+    @ObservedObject var tab: Tab
+    let recent: [Browser.Ghost]
+
+    @State private var showing = false
+    @State private var hovering = false
+    @State private var search = ""
+    @State private var highlighted: UUID?
+    @FocusState private var searching: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    private var spaceColor: Color {
+        Color(nsColor: SpacePaint(browser.prefs).color(dark: scheme == .dark))
+    }
+
+    private var matchingNote: Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || [tab.label, tab.title, "Note"]
+            .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var matchingRecent: [Browser.Ghost] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return recent }
+        return recent.filter {
+            [$0.label, $0.title, $0.url.host() ?? "", $0.url.absoluteString]
+                .contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    private var itemCount: Int { (matchingNote ? 1 : 0) + matchingRecent.count }
+    private var listHeight: CGFloat {
+        min(SplitGroupDoor.maximumListHeight,
+            max(SplitGroupDoor.minimumListHeight, CGFloat(itemCount) * SplitGroupDoor.rowStride))
+    }
+    private var itemIDs: [UUID] { (matchingNote ? [tab.id] : []) + matchingRecent.map(\.id) }
+    private var defaultID: UUID? { itemIDs.first }
+
+    var body: some View {
+        NoteSplitHistoryMark(tab: tab, recent: recent, expanded: hovering || showing)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+            .background(Color.clear)
+            .onHover { hovering = $0 }
+            .onTapGesture { toggle() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Recent split tabs for Note")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default) { toggle() }
+            .popover(isPresented: $showing, arrowEdge: .top) {
+                menu
+            }
+            .onChange(of: showing) { _, open in
+                if open {
+                    highlighted = defaultID
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if showing { searching = true }
+                    }
+                } else {
+                    searching = false
+                    search = ""
+                }
+            }
+            .onChange(of: search) { _, _ in highlighted = defaultID }
+    }
+
+    private func toggle() {
+        if showing {
+            showing = false
+        } else {
+            search = ""
+            highlighted = tab.id
+            showing = true
+        }
+    }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Note")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .frame(height: 30, alignment: .leading)
+
+            HStack(spacing: 8) {
+                Symbol("magnifyingglass", size: 14)
+                    .foregroundStyle(Palette.muted)
+                TextField("Search split tabs", text: $search)
+                    .focused($searching)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15))
+                    .onSubmit(chooseHighlighted)
+                    .onKeyPress(keys: [.downArrow, .upArrow, .escape], phases: .down) { press in
+                        switch press.key {
+                        case .downArrow:
+                            moveHighlight(by: 1)
+                        case .upArrow:
+                            moveHighlight(by: -1)
+                        case .escape:
+                            if search.isEmpty { showing = false } else { search = "" }
+                        default:
+                            return .ignored
+                        }
+                        return .handled
+                    }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: SplitGroupDoor.searchHeight)
+            .modifier(SplitSearchFieldSurface(focused: searching, tint: spaceColor))
+
+            ScrollViewReader { scroll in
+                ScrollView {
+                    if itemCount == 0 {
+                        Text("No matching split tabs")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.muted)
+                            .frame(maxWidth: .infinity, minHeight: SplitGroupDoor.minimumListHeight,
+                                   alignment: .topLeading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 12)
+                    } else {
+                        LazyVStack(spacing: 4) {
+                            if matchingNote {
+                                SplitGroupTabRow(tab: tab, browser: browser,
+                                                 highlighted: highlighted == tab.id,
+                                                 active: true, parked: false) {
+                                    focusNote()
+                                }
+                                .id(tab.id)
+                            }
+                            ForEach(matchingRecent) { ghost in
+                                SplitGroupRecentTabRow(ghost: ghost,
+                                                       highlighted: highlighted == ghost.id,
+                                                       shy: browser.privateBrowsing) {
+                                    reopenRecent(ghost)
+                                }
+                                .id(ghost.id)
+                            }
+                        }
+                    }
+                }
+                .frame(height: listHeight)
+                .scrollIndicators(.automatic)
+                .onChange(of: highlighted) { _, id in
+                    guard let id else { return }
+                    withAnimation(Motion.quick) { scroll.scrollTo(id, anchor: .center) }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: SplitGroupDoor.menuWidth)
+        .modifier(ActionMenuGlass())
+    }
+
+    private func moveHighlight(by step: Int) {
+        guard !itemIDs.isEmpty else { return }
+        let current = highlighted.flatMap(itemIDs.firstIndex(of:)) ?? (step > 0 ? -1 : 0)
+        let next = min(itemIDs.count - 1, max(0, current + step))
+        highlighted = itemIDs[next]
+    }
+
+    private func chooseHighlighted() {
+        guard let highlighted else { return }
+        if highlighted == tab.id, matchingNote {
+            focusNote()
+        } else if let ghost = matchingRecent.first(where: { $0.id == highlighted }) {
+            reopenRecent(ghost)
+        }
+    }
+
+    private func focusNote() {
+        showing = false
+        DispatchQueue.main.async { browser.focus(tab) }
+    }
+
+    private func reopenRecent(_ ghost: Browser.Ghost) {
+        showing = false
+        DispatchQueue.main.async {
+            browser.reopen(ghost)
+            guard let restored = browser.active, restored.id != tab.id,
+                  browser.tabs.contains(where: { $0.id == tab.id }) else { return }
+            browser.split(restored, with: tab)
+        }
+    }
+}
+
+private struct NoteSplitHistoryMark: View {
+    @ObservedObject var tab: Tab
+    let recent: [Browser.Ghost]
+    let expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let cards = Array(recent.prefix(2))
+        let spread: CGFloat = expanded ? 9 : 4.5
+        ZStack(alignment: .leading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, ghost in
+                SplitHistoryFavicon(icon: ghost.note == nil ? Favicons.shared.cached(page: ghost.url) : nil,
+                                    letter: String(ghost.label.prefix(1)), note: ghost.note != nil)
+                    .rotationEffect(.degrees(-5 + Double(index + 1) * (expanded ? 11 : 7)))
+                    .offset(x: 2 + CGFloat(index + 1) * spread, y: CGFloat(index + 1) * 0.5)
+                    .zIndex(Double(cards.count - index))
+            }
+            SplitHistoryFavicon(icon: tab.displayIcon, letter: tab.monogram, note: true)
+                .rotationEffect(.degrees(-5))
+                .offset(x: 2)
+                .zIndex(Double(cards.count + 1))
+        }
+        .frame(width: 25 + CGFloat(cards.count) * spread, height: 26, alignment: .leading)
+        .animation(reduceMotion ? nil : Motion.settle, value: expanded)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SplitHistoryFavicon: View {
+    let icon: NSImage?
+    let letter: String
+    let note: Bool
+
+    var body: some View {
+        Group {
+            if note && icon == nil {
+                Symbol("note.text", size: 13)
+                    .foregroundStyle(Palette.ink)
+            } else {
+                Mark(icon: icon, letter: letter, size: 15)
+            }
+        }
+        .frame(width: 21, height: 21)
+        .background(Palette.ground, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+                .strokeBorder(Palette.ink.opacity(0.13), lineWidth: 0.75)
+        }
     }
 }
 
@@ -664,20 +937,30 @@ private struct SplitGroupTabRow: View {
     let choose: () -> Void
 
     @State private var hovering = false
+    @State private var preview: NSImage?
 
     private var subtitle: String {
-        tab.address?.host() ?? (tab.isBlank ? "Blank tab" : tab.title)
+        let location = tab.address?.host() ?? (tab.isBlank ? "Blank tab" : tab.title)
+        return parked ? "\(location) · Parked" : location
+    }
+
+    private func loadPreview() {
+        if let cached = browser.splitShots[tab.id] ?? tab.splitPreview ?? tab.cover ?? PageStills.shared.picture(of: tab.id) {
+            preview = cached
+            return
+        }
+        tab.glance(width: 120) { image in
+            preview = image ?? SplitPaneFlight.placeholder(tab, size: CGSize(width: 360, height: 480))
+        }
     }
 
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 12) {
-                Mark(icon: (tab.customMark != nil || browser.prefs.glyph == .icons) ? tab.displayIcon : nil,
-                     letter: tab.monogram, size: 22)
-                    .frame(width: 24, height: 24)
-                    .background(Palette.ground,
-                                in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                SplitGroupPagePreview(image: preview,
+                                      icon: (tab.customMark != nil || browser.prefs.glyph == .icons) ? tab.displayIcon : nil,
+                                      letter: tab.monogram, note: tab.note != nil,
+                                      url: tab.address, shy: tab.shy || browser.privateBrowsing)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tab.label)
@@ -694,10 +977,6 @@ private struct SplitGroupTabRow: View {
 
                 if !canAdd {
                     Symbol("exclamationmark.circle", size: 14)
-                        .foregroundStyle(Palette.muted)
-                } else if parked {
-                    Text("Parked")
-                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Palette.muted)
                 } else if active {
                     Symbol("checkmark", size: 14, weight: .semibold)
@@ -725,6 +1004,115 @@ private struct SplitGroupTabRow: View {
         .opacity(canAdd ? 1 : 0.48)
         .accessibilityLabel(parked ? "Restore and focus \(tab.label)" : canAdd ? "Focus \(tab.label)" : "Cannot add \(tab.label) to this split")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
+        .task(id: tab.id) { loadPreview() }
+    }
+}
+
+private struct SplitGroupRecentTabRow: View {
+    let ghost: Browser.Ghost
+    let highlighted: Bool
+    let shy: Bool
+    let choose: () -> Void
+
+    @State private var hovering = false
+    @State private var preview: NSImage?
+    private var detail: String {
+        let location = ghost.note == nil ? (ghost.url.host() ?? Address.pretty(ghost.url)) : "Note"
+        return "\(location) · Recently closed"
+    }
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 12) {
+                SplitGroupPagePreview(image: preview,
+                                      icon: nil, letter: String(ghost.label.prefix(1)),
+                                      note: ghost.note != nil, url: ghost.url, shy: shy)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ghost.label)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Symbol("arrow.turn.down.left", size: 12, weight: .medium)
+                    .foregroundStyle(Palette.muted.opacity(hovering || highlighted ? 1 : 0))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: SplitGroupDoor.rowHeight)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(Palette.ink.opacity(highlighted ? 0.12 : hovering ? 0.12 : 0))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .strokeBorder(Palette.ink.opacity(highlighted ? 0.16 : hovering ? 0.16 : 0), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .background(SplitPointerHoverArea { hovering = $0 })
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reopen \(ghost.label) in this split")
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
+        .task(id: ghost.id) { preview = PageStills.shared.picture(of: ghost.id) }
+    }
+}
+
+private struct SplitGroupPagePreview: View {
+    let image: NSImage?
+    let icon: NSImage?
+    let letter: String
+    let note: Bool
+    let url: URL?
+    let shy: Bool
+
+    private static let size = CGSize(width: 48, height: 64)
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(Palette.ground) // design: empty portrait thumbnail until a page preview is available
+                }
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
+            .clipped()
+
+            Group {
+                if note {
+                    Symbol("note.text", size: 12)
+                } else if let url {
+                    SplitAddressIcon(url: url, shy: shy, side: 18, letter: letter)
+                } else {
+                    Mark(icon: icon, letter: letter, size: 18)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .background(Palette.ground, in: RoundedRectangle(cornerRadius: Radius.small, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.small, style: .continuous)
+                    .strokeBorder(Palette.ink.opacity(0.2), lineWidth: 0.75)
+            }
+            .padding(2)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .strokeBorder(Palette.ink.opacity(0.14), lineWidth: 0.75)
+        }
+        .accessibilityHidden(true)
     }
 }
 

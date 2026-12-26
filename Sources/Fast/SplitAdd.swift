@@ -996,7 +996,7 @@ extension Browser {
 
     var splitAddAtTop: Bool {
         guard let group = pair(of: activeID) else { return false }
-        return group.members.count >= 3 || !group.resting.isEmpty
+        return group.members.count >= 2 || !group.resting.isEmpty
             || pendingPane.map { group.contains($0) } == true
             || flyingPane.map { group.contains($0) } == true
             || (group.visible.last.map { splitBandWidth($0) < 310 } ?? false)

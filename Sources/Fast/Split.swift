@@ -442,12 +442,13 @@ extension Browser {
         }
         preparePaneFlight()
         let image: NSImage
-        if let current = splitShots[id] {
-            image = current
-        } else if pane.note != nil {
+        if pane.note != nil {
             // Notes have a translucent SwiftUI surface around their web
-            // editor. A web snapshot alone loses that ground.
+            // editor. Recreate that surface so a cached page snapshot
+            // cannot replace its transparency in the parked card.
             image = SplitPaneFlight.placeholder(pane, size: origin.size)
+        } else if let current = splitShots[id] {
+            image = current
         } else {
             image = pane.splitPreview ?? (pane.builtPage as? ChromiumPage)?.lastPicture ?? pane.cover
                 ?? SplitPaneFlight.placeholder(pane, size: origin.size)
@@ -496,7 +497,7 @@ extension Browser {
               let pane = tab(id: id) else { return }
         settleNow()
         let pair = pairs[index]
-        var room = splitBook.place
+        let room = splitBook.place
         var restored = pair
         restored.unpark(id)
         if let slot {
@@ -508,11 +509,6 @@ extension Browser {
                 : (visible.last.flatMap { members.firstIndex(of: $0) }.map { $0 + 1 } ?? members.count)
             members.insert(id, at: at)
             restored.arrange(members)
-        }
-        let lastWidth = max(0, (room.width - CGFloat(max(0, restored.visible.count - 1)) * Pair.gap) / CGFloat(max(1, restored.visible.count)))
-        if restored.members.count < 3 && restored.resting.isEmpty && lastWidth >= 310 {
-            room.origin.y -= MinimizedSplitShelf.height
-            room.size.height += MinimizedSplitShelf.height
         }
         let destination: CGRect
         if restored.visible.count > 2, let slot = restored.visible.firstIndex(of: id) {
@@ -2205,7 +2201,7 @@ struct MinimizedSplitShelf: View {
             } label: {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                        .fill(Palette.ink.opacity(hovering ? 0.12 : 0.06))
+                        .fill(tab.hasNativePage ? Color.clear : Palette.ink.opacity(hovering ? 0.12 : 0.06))
                     if let image = browser.splitShots[tab.id] {
                         Image(nsImage: image)
                             .resizable()
@@ -2251,6 +2247,11 @@ struct MinimizedSplitShelf: View {
             .task(id: hovering) {
                 guard hovering, browser.pair(of: tab.id)?.resting.contains(tab.id) == true,
                       SplitDeck.shared.tab?.id != tab.id else { return }
+                if tab.hasNativePage {
+                    let size = browser.splitShots[tab.id]?.size ?? CGSize(width: 480, height: 720)
+                    browser.splitShots[tab.id] = SplitPaneFlight.placeholder(tab, size: size)
+                    return
+                }
                 while !Task.isCancelled, browser.pair(of: tab.id)?.resting.contains(tab.id) == true,
                       SplitDeck.shared.tab?.id != tab.id {
                     await withCheckedContinuation { continuation in

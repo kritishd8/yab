@@ -19,6 +19,21 @@ struct NoteEditor: View {
     @State private var formats = false
     @AppStorage(SplitCrossAction.key, store: Store.settings) private var splitCross = SplitCrossAction.remove.rawValue
     private var splitCrossAction: SplitCrossAction { SplitCrossAction(rawValue: splitCross) ?? .remove }
+    private var soloSplitHistory: (browser: Browser, tab: Tab, ghosts: [Browser.Ghost])? {
+        guard let browser, let tab = carriedTab, tab.note != nil,
+              browser.activeID == tab.id, browser.stagePair == nil,
+              browser.pair(of: tab.id) == nil,
+              browser.minimizedPanes.isEmpty, !browser.splitAddAtTop else { return nil }
+        let ghosts = browser.recentlyClosedSplitTabs(connectedTo: tab.id)
+        guard !ghosts.isEmpty else { return nil }
+        return (browser, tab, ghosts)
+    }
+    private var hasSoloTopSpacing: Bool {
+        guard let browser, let id = carriedTab?.id,
+              browser.splitShown, let pair = browser.stagePair,
+              pair.visible.contains(id) else { return true }
+        return pair.visible.count <= 1
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,6 +44,9 @@ struct NoteEditor: View {
                         .overlay(alignment: .leading) {
                             SplitGrip().allowsHitTesting(false)
                         }
+                } else if let history = soloSplitHistory {
+                    NoteSplitHistoryDoor(browser: history.browser, tab: history.tab, recent: history.ghosts)
+                    Spacer(minLength: 0)
                 } else {
                     Spacer()
                 }
@@ -88,6 +106,7 @@ struct NoteEditor: View {
                 }
             }
             NoteWebArea(note: note, clip: note.incomingClip, tab: carriedTab, browser: browser, wantsFocus: wantsFocus, toaster: toaster,
+                        largeTopSpacing: hasSoloTopSpacing,
                         holding: holding, following: following, tracking: tracking,
                         protectsViewportGrowth: protectsViewportGrowth, sidebarPin: sidebarPin)
                 .id(ObjectIdentifier(note))
@@ -102,32 +121,10 @@ struct NoteEditor: View {
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { NoteDots() }
     }
 
     private func tool(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         NoteTool(icon: icon, label: label, action: action)
-    }
-}
-
-/// One continuous grid behind both the note's toolbar and its editor.
-private struct NoteDots: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Canvas { context, size in
-            var dots = Path()
-            let step: CGFloat = 28
-            for y in stride(from: step / 2, to: size.height, by: step) {
-                for x in stride(from: step / 2, to: size.width, by: step) {
-                    dots.addEllipse(in: CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
-                }
-            }
-            let ink = scheme == .dark ? Color.white.opacity(0.086) : Color(red: 0.15, green: 0.21, blue: 0.17).opacity(0.125)
-            context.fill(dots, with: .color(ink))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -301,6 +298,7 @@ private struct NoteWebArea: NSViewRepresentable {
     let browser: Browser?
     let wantsFocus: Bool
     let toaster: Toaster?
+    let largeTopSpacing: Bool
     let holding: Bool
     let following: Bool
     let tracking: Bool
@@ -325,6 +323,7 @@ private struct NoteWebArea: NSViewRepresentable {
         context.coordinator.tab = tab
         context.coordinator.appearance(dark: scheme == .dark, color: spaceColor)
         context.coordinator.wantsFocus = wantsFocus
+        context.coordinator.topSpacing(large: largeTopSpacing)
         note.editor = context.coordinator
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "NoteEditor"),
            let html = try? String(contentsOf: url, encoding: .utf8) {
@@ -347,6 +346,7 @@ private struct NoteWebArea: NSViewRepresentable {
         if bridge.ready { bridge.showClip(clip) }
         bridge.browser = browser
         bridge.tab = tab
+        bridge.topSpacing(large: largeTopSpacing)
         stage.following = following
         stage.sidebarPin = sidebarPin
         stage.protectsViewportGrowth = protectsViewportGrowth
@@ -397,6 +397,7 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var peek = ""
     var wantsFocus = false
     var ready = false
+    private var hasSoloTopSpacing = true
 
     init(note: TabNote, toaster: Toaster?) {
         self.note = note
@@ -415,6 +416,14 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         spaceHex = hex
         spaceInk = ink
         if ready { sendAppearance() }
+    }
+
+    func topSpacing(large: Bool) {
+        guard hasSoloTopSpacing != large else { return }
+        hasSoloTopSpacing = large
+        guard ready else { return }
+        call("document.documentElement.style.setProperty('--note-top-spacing', spacing)",
+             ["spacing": large ? "110px" : "26px"])
     }
 
     private func sendAppearance() {
@@ -521,6 +530,8 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "ready":
             ready = true
             sendAppearance()
+            call("document.documentElement.style.setProperty('--note-top-spacing', spacing)",
+                 ["spacing": hasSoloTopSpacing ? "110px" : "26px"])
             showClip(note.incomingClip)
             peek = PeekClick.read(in: Store.settings).rawValue
             call("window.yabNote.peekModifier(peek)", ["peek": peek])

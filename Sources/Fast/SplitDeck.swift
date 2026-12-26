@@ -230,7 +230,16 @@ final class SplitDeck {
         } else {
             sourceFrame = nil
         }
-        nativeBasePreview = tab.hasNativePage ? captureVisiblePane(in: content) : nil
+        if let frame = sourceFrame, let note = tab.note {
+            // The Note's ground is a veil over the workspace. Recreate that
+            // veil on transparency instead of baking the source workspace
+            // into the card image.
+            nativeBasePreview = SplitPaneFlight.surface(size: frame.size, dark: note.editor?.dark ?? true)
+        } else if let frame = sourceFrame, tab.routineSheet != nil {
+            nativeBasePreview = SplitPaneFlight.placeholder(tab, size: frame.size)
+        } else {
+            nativeBasePreview = nil
+        }
         self.targets = targets
         aim = nil
         cancelled = false
@@ -974,6 +983,7 @@ final class SplitDeck {
         card.frame = CGRect(x: -at.x, y: -at.y, width: size.width, height: size.height)
         card.cornerRadius = corner
         card.shadowPath = CGPath.rounded(CGRect(origin: .zero, size: size), corner: corner)
+        card.backgroundColor = tab?.hasNativePage == true && (pane || shelf) ? nil : ground
         clip.frame = CGRect(origin: .zero, size: size)
         clip.cornerRadius = corner
         band.frame = CGRect(x: 0, y: 0, width: size.width, height: top)
@@ -1013,7 +1023,10 @@ final class SplitDeck {
                   let browser,
                   let content = (BrowserWindows.shared.window(for: browser) ?? Links.window)?.contentView,
                   let sourceFrame
-            else { return nativeBasePreview ?? latestPreview }
+            else {
+                return sourceFrame.map { SplitPaneFlight.placeholder(tab, size: $0.size) }
+                    ?? nativeBasePreview ?? latestPreview
+            }
             let shot = await withCheckedContinuation { continuation in
                 let configuration = WKSnapshotConfiguration()
                 configuration.afterScreenUpdates = false
@@ -1043,24 +1056,6 @@ final class SplitDeck {
                 continuation.resume(returning: image)
             }
         }
-    }
-
-    /// Capture the real pane before its live view is taken out of the split.
-    /// SwiftUI pages, including the routine editor, render through the
-    /// hosting view; a view-sized cache keeps their actual portrait layout.
-    private func captureVisiblePane(in content: NSView) -> NSImage? {
-        guard let frame = sourceFrame, frame.width > 0, frame.height > 0 else { return nil }
-        let x = frame.minX - content.bounds.minX
-        let y = content.isFlipped
-            ? frame.minY - content.bounds.minY
-            : content.bounds.maxY - frame.maxY
-        let rect = CGRect(x: x, y: y, width: frame.width, height: frame.height)
-        guard content.bounds.insetBy(dx: -1, dy: -1).contains(rect),
-              let representation = content.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        content.cacheDisplay(in: rect, to: representation)
-        let image = NSImage(size: rect.size)
-        image.addRepresentation(representation)
-        return image
     }
 
     private func followLivePreview(_ tab: Tab) {
@@ -1136,7 +1131,7 @@ final class SplitDeck {
             layer.addSublayer(veil)
             layer.addSublayer(zone)
 
-            card.backgroundColor = ground
+            card.backgroundColor = tab.hasNativePage ? nil : ground
             card.cornerCurve = .continuous
             card.borderColor = accent.cgColor
             card.borderWidth = 0
@@ -1177,7 +1172,7 @@ final class SplitDeck {
             // Its page: the picture TabGlance keeps of the tab's top, on the
             // page's own ground below it.
             mini.masksToBounds = true
-            mini.backgroundColor = StageView.fill(under: nil, shade: tab.shade, tone: nil).cgColor
+            mini.backgroundColor = tab.hasNativePage ? nil : StageView.fill(under: nil, shade: tab.shade, tone: nil).cgColor
             mini.borderWidth = 0
             sheet.contentsGravity = .resize
             sheet.contentsScale = scale
@@ -1909,6 +1904,20 @@ final class SplitPaneFlight {
         rule.stroke()
     }
 
+    /// The Note editor's translucent ground, with no captured workspace
+    /// behind it. The live editor contents can then be drawn over this.
+    static func surface(size: CGSize, dark: Bool) -> NSImage {
+        let image = NSImage(size: size)
+        image.lockFocusFlipped(true)
+        nativeSurface(size: size, dark: dark, veil: ChatColumnGround.veil)
+        let ink = dark ? NSColor.white : NSColor.black
+        ("Aa   ✓   ▦   ▤" as NSString).draw(
+            in: CGRect(x: max(8, size.width - 125), y: 9, width: 120, height: 24),
+            withAttributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: ink])
+        image.unlockFocus()
+        return image
+    }
+
     /// Web snapshots contain the document only. Carry its actual browser
     /// band in the same picture so it cannot arrive a frame after the page.
     static func picture(_ page: NSImage, of tab: Tab, in browser: Browser, size: CGSize) -> NSImage {
@@ -2005,12 +2014,6 @@ final class SplitPaneFlight {
             image.lockFocusFlipped(true)
             let dark = note.editor?.dark ?? true
             nativeSurface(size: size, dark: dark, veil: ChatColumnGround.veil)
-            (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.15).setFill()
-            for y in stride(from: 14.0, to: size.height, by: 28) {
-                for x in stride(from: 14.0, to: size.width, by: 28) {
-                    NSBezierPath(ovalIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)).fill()
-                }
-            }
             let inset = max(36, (size.width - 850) / 2 + 36)
             let ink = dark ? NSColor.white : NSColor.labelColor
             ("Aa   ✓   ▦   ▤" as NSString).draw(
