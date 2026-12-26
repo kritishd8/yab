@@ -456,7 +456,7 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             "sourceURL": sourceURL as Any? ?? NSNull(),
             "sourceLabel": sourceLabel as Any? ?? NSNull(),
         ]
-        web.callAsyncJavaScript("window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)",
+        web.callAsyncJavaScript("return window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)",
                                 arguments: arguments, in: nil, in: .page) { result in
             guard case .success(let value) = result,
                   let status = value as? String,
