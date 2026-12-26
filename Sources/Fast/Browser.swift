@@ -5973,17 +5973,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
     }
 
     /// A local text document is a note tab, with the same row placement and
-    /// foreground choice as a page opened from the browser.
+    /// foreground choice as a page opened from the browser. A live page is
+    /// preserved so unsaved form edits cannot be discarded by the import.
     @discardableResult
     private func openTextNote(_ document: TextNoteFile, foreground: Bool, atEnd: Bool = false,
-                              from source: Tab? = nil, shy: Bool = false, reuseActive: Bool = false) -> Tab {
-        if foreground, reuseActive, let active, !active.floating, active.note == nil {
-            installNote(document.makeNote(), on: active)
-            editing = false
-            typed = ""
-            rememberSession()
-            return active
-        }
+                              from source: Tab? = nil, shy: Bool = false) -> Tab {
         if foreground, let active, active.isBlank, active.note == nil, typed.isEmpty, !active.floating {
             installNote(document.makeNote(), on: active)
             active.from = source?.id
@@ -6128,7 +6122,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 let opened = openTextNote(document, foreground: front, from: active)
                 if !front { sayBehind(opened, url, from: active) }
             } else {
-                _ = openTextNote(document, foreground: true, reuseActive: true)
+                _ = openTextNote(document, foreground: true)
             }
             return
         case .tooLarge, .tooManyLines:
