@@ -282,6 +282,34 @@ final class TabNote {
         appendBlocks(blocks)
     }
 
+    /// Store a capture as an embedded PNG in the note document.
+    func appendImage(_ data: Data, alt: String, sourceURL: String? = nil, sourceLabel: String? = nil) {
+        guard !data.isEmpty else { return }
+        let source = "data:image/png;base64," + data.base64EncodedString()
+        if let editor, editor.ready {
+            editor.appendImage(source, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
+            return
+        }
+        if let richData,
+           let existing = try? NSAttributedString(data: richData, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) {
+            self.richData = nil
+            text = existing.string
+        }
+        var imageAttrs: [String: Any] = [
+            "src": source,
+            "alt": alt,
+            "width": 72,
+            "align": "left",
+        ]
+        if let sourceURL, !sourceURL.isEmpty { imageAttrs["sourceURL"] = sourceURL }
+        if let sourceLabel, !sourceLabel.isEmpty { imageAttrs["sourceLabel"] = sourceLabel }
+        let blocks: [[String: Any]] = [[
+            "type": "paragraph",
+            "content": [["type": "noteImage", "attrs": imageAttrs]]
+        ]]
+        appendBlocks(blocks)
+    }
+
     private func appendBlocks(_ blocks: [[String: Any]]) {
         var doc: [String: Any]
         if let document, let data = document.data(using: .utf8),
@@ -308,9 +336,20 @@ extension Browser {
     func noteDestinations(for source: Tab) -> [NoteDestination] {
         guard windowPurpose == .normal || windowPurpose == .privateOnly else { return [] }
         return tabs.compactMap { tab in
-            guard tab.shy == source.shy, let name = tab.note?.name else { return nil }
-            return NoteDestination(id: tab.id, title: name)
+            guard tab.shy == source.shy, let note = tab.note else { return nil }
+            return NoteDestination(id: tab.id, title: note.title)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    @discardableResult
+    func sendCaptureToNote(_ data: Data, alt: String, sourceURL: String?, sourceLabel: String?,
+                           from source: Tab, to id: UUID) -> Tab? {
+        guard !data.isEmpty,
+              noteDestinations(for: source).contains(where: { $0.id == id }),
+              let destination = tabs.first(where: { $0.id == id }),
+              let note = destination.note else { return nil }
+        note.appendImage(data, alt: alt, sourceURL: sourceURL, sourceLabel: sourceLabel)
+        return destination
     }
 
     func sendToNote(_ text: String, from source: Tab, link: Bool, to id: UUID) {

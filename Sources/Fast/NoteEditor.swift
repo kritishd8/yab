@@ -447,6 +447,14 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         call("window.yabNote.append(blocks, scroll)", ["blocks": clip.blocks, "scroll": scroll])
     }
 
+    func appendImage(_ source: String, alt: String, sourceURL: String?, sourceLabel: String?) {
+        guard ready else { return }
+        var arguments: [String: Any] = ["source": source, "alt": alt]
+        if let sourceURL { arguments["sourceURL"] = sourceURL }
+        if let sourceLabel { arguments["sourceLabel"] = sourceLabel }
+        call("window.yabNote.appendImage(source, alt, sourceURL, sourceLabel)", arguments)
+    }
+
     func choose(_ index: Int) {
         call("window.yabNote.choose(index)", ["index": index])
     }
@@ -498,15 +506,26 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private func preview(_ url: URL) {
         guard NoteLinkPreview.publicURL(url) else { return }
         if let cached = previews[url] {
-            call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": cached])
+            call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": withFavicon(cached, for: url)])
             return
         }
         Task { [weak self] in
-            let card = await NoteLinkPreview.fetch(url)
-            guard let self, !card.isEmpty else { return }
-            previews[url] = card
-            call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": card])
+            let metadata = await NoteLinkPreview.fetch(url)
+            guard let self, !metadata.isEmpty else { return }
+            let card = self.withFavicon(metadata, for: url)
+            self.previews[url] = card
+            self.call("window.yabNote.preview(url, card)", ["url": url.absoluteString, "card": card])
         }
+    }
+
+    private func withFavicon(_ metadata: [String: String], for url: URL) -> [String: String] {
+        var card = metadata
+        guard card["favicon"] == nil,
+              let icon = Favicons.shared.cached(page: url),
+              let tiff = icon.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return card }
+        card["favicon"] = "data:image/png;base64," + png.base64EncodedString()
+        return card
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -527,6 +546,11 @@ final class NoteBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 else if let browser { _ = browser.open(url, foreground: true, from: tab, userLink: true) }
                 else { NSWorkspace.shared.open(url) }
             }
+        case "copyLink":
+            guard let raw = body["url"] as? String, let url = URL(string: raw), NoteLinkPreview.publicURL(url) else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            toaster?.pop("Link copied", mark: "doc.on.doc")
         case "ready":
             ready = true
             sendAppearance()

@@ -50,67 +50,167 @@ function showClip(value) {
   clipPreview = preview
   placeClip()
 }
-const linkPopup = document.querySelector('#link-popover')
-const linkInput = linkPopup.querySelector('input')
-let linkEdit = null
-function openNoteLink(url, mode = 'tab') { send({ type: 'openLink', url, mode }) }
-function linkGesture(event, anchor, edit) {
+const previews = new PreviewCache()
+const linkHover = document.querySelector('#link-hover')
+const hoverFavicon = linkHover.querySelector('.link-hover-favicon')
+const hoverFallback = linkHover.querySelector('.link-hover-fallback')
+const hoverURL = linkHover.querySelector('.link-hover-url')
+const linkEditor = document.querySelector('#link-editor')
+const linkURLInput = linkEditor.querySelector('[data-link-field="url"]')
+const linkTitleInput = linkEditor.querySelector('[data-link-field="title"]')
+let hoveredLink = null
+let editingLink = null
+let hoverTimer = null
+let hoverSubscription = null
+function openNoteLink(url) { send({ type: 'openLink', url }) }
+function placeLinkPopup(popup, anchor) {
+  popup.hidden = false
+  const rect = anchor.getBoundingClientRect()
+  const box = popup.getBoundingClientRect()
+  const left = Math.max(8, Math.min(rect.left, innerWidth - box.width - 8))
+  let top = rect.bottom + 8
+  if (top + box.height > innerHeight - 8) top = rect.top - box.height - 8
+  Object.assign(popup.style, { left: `${left}px`, top: `${Math.max(8, top)}px` })
+}
+function hideLinkHover() {
+  clearTimeout(hoverTimer)
+  hoverTimer = null
+  hoverSubscription?.unsubscribe()
+  hoverSubscription = null
+  hoveredLink = null
+  linkHover.hidden = true
+}
+function scheduleHideLinkHover() {
+  clearTimeout(hoverTimer)
+  hoverTimer = setTimeout(hideLinkHover, 140)
+}
+function showLinkHover(anchor) {
+  const url = webURL(anchor.getAttribute('href') || '')
+  if (!url || anchor.closest('.link-preview')) return
+  clearTimeout(hoverTimer)
+  if (hoveredLink?.anchor === anchor && !linkHover.hidden) return
+  hideLinkHover()
+  hoveredLink = { anchor, url, title: anchor.textContent.trim() }
+  hoverURL.textContent = url
+  hoverFavicon.hidden = true
+  hoverFallback.hidden = false
+  hoverFavicon.removeAttribute('src')
+  placeLinkPopup(linkHover, anchor)
+  hoverSubscription = previews.subscribe(url, data => {
+    if (hoveredLink?.url !== url || !data?.favicon) return
+    hoverFavicon.src = data.favicon
+    hoverFavicon.hidden = false
+    hoverFallback.hidden = true
+  })
+  if (hoverSubscription.request) send({ type: 'preview', url })
+}
+function updateTextLink(anchor, url, title) {
+  if (!editor || !anchor.isConnected) return
+  const pos = editor.view.posAtDOM(anchor, 0)
+  editor.commands.setTextSelection(pos)
+  editor.commands.extendMarkRange('link')
+  const { from, to } = editor.state.selection
+  const oldText = editor.state.doc.textBetween(from, to, '\n')
+  const label = title || url || oldText
+  const link = editor.schema.marks.link
+  const transaction = editor.state.tr
+  if (label !== oldText) {
+    transaction.removeMark(from, to, link)
+    transaction.insertText(label, from, to)
+    if (url) transaction.addMark(from, from + label.length, link.create({ href: url }))
+  } else if (url) transaction.addMark(from, to, link.create({ href: url }))
+  else transaction.removeMark(from, to, link)
+  editor.view.dispatch(transaction)
+}
+function beginLinkEdit(binding) {
+  editingLink = binding
+  hideLinkHover()
+  linkURLInput.value = binding.url
+  linkTitleInput.value = binding.title
+  linkURLInput.setCustomValidity('')
+  placeLinkPopup(linkEditor, binding.anchor)
+  linkURLInput.focus()
+  linkURLInput.select()
+}
+function finishLinkEdit() {
+  if (!editingLink) return true
+  const url = webURL(linkURLInput.value)
+  if (!url) {
+    linkURLInput.setCustomValidity('Enter a valid web address')
+    linkURLInput.reportValidity()
+    return false
+  }
+  editingLink.update(url, linkTitleInput.value.trim() || url)
+  linkEditor.hidden = true
+  editingLink = null
+  return true
+}
+function closeLinkEdit() {
+  linkEditor.hidden = true
+  editingLink = null
+}
+linkHover.addEventListener('pointerenter', () => clearTimeout(hoverTimer))
+linkHover.addEventListener('pointerleave', scheduleHideLinkHover)
+linkHover.querySelector('[data-link-action="copy"]').onclick = () => {
+  if (!hoveredLink) return
+  send({ type: 'copyLink', url: hoveredLink.url })
+  hideLinkHover()
+}
+linkHover.querySelector('[data-link-action="edit"]').onclick = () => {
+  if (!hoveredLink) return
+  const { anchor, url, title } = hoveredLink
+  const sourceUpdate = anchor.__yabNoteUpdateLink
+  beginLinkEdit({
+    anchor, url, title,
+    update: sourceUpdate ? sourceUpdate : (nextURL, nextTitle) => updateTextLink(anchor, nextURL, nextTitle),
+  })
+}
+linkEditor.onsubmit = event => { event.preventDefault(); finishLinkEdit() }
+linkURLInput.oninput = () => linkURLInput.setCustomValidity('')
+linkEditor.querySelector('[data-link-action="remove"]').onclick = () => {
+  if (!editingLink) return
+  editingLink.update(null, linkTitleInput.value.trim() || editingLink.title)
+  closeLinkEdit()
+}
+document.addEventListener('pointerover', event => {
+  const anchor = event.target.closest?.('.tiptap a[href]')
+  if (anchor) showLinkHover(anchor)
+})
+document.addEventListener('pointerout', event => {
+  const anchor = event.target.closest?.('.tiptap a[href]')
+  if (!anchor || anchor.closest('.link-preview')) return
+  const next = event.relatedTarget
+  if (next && (anchor.contains(next) || linkHover.contains(next))) return
+  scheduleHideLinkHover()
+})
+document.addEventListener('mousedown', event => {
+  if (!linkEditor.hidden && !linkEditor.contains(event.target)) finishLinkEdit()
+  if (!linkHover.hidden && !linkHover.contains(event.target) && !hoveredLink?.anchor.contains(event.target)) hideLinkHover()
+})
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return
+  if (!linkEditor.hidden) closeLinkEdit()
+  hideLinkHover()
+})
+document.addEventListener('click', event => {
+  const anchor = event.target.closest?.('.tiptap a[href]')
+  if (!anchor || anchor.closest('.link-preview')) return
   const url = webURL(anchor.getAttribute('href') || '')
   if (!url) return
   event.preventDefault()
   event.stopPropagation()
-  if (event.metaKey || event.button === 1) { hideLinkPopup(); openNoteLink(url); return }
-  if ((peekModifier === 'shift' && event.shiftKey && !event.altKey) ||
-      (peekModifier === 'option' && event.altKey && !event.shiftKey)) {
-    hideLinkPopup(); openNoteLink(url, 'peek'); return
-  }
-  linkEdit = edit
-  linkInput.value = url
-  const rect = anchor.getBoundingClientRect()
-  Object.assign(linkPopup.style, {
-    left: Math.max(8, Math.min(rect.left, innerWidth - 318)) + 'px',
-    top: Math.max(8, Math.min(rect.bottom + 6, innerHeight - 100)) + 'px',
-  })
-  linkPopup.hidden = false
-  linkInput.focus()
-  linkInput.select()
-}
-function hideLinkPopup() { linkPopup.hidden = true; linkEdit = null }
-linkPopup.onsubmit = event => {
-  event.preventDefault()
-  const url = webURL(linkInput.value)
-  if (!url) { linkInput.setCustomValidity('Enter a valid web address'); linkInput.reportValidity(); return }
-  linkEdit?.(url); hideLinkPopup()
-}
-linkInput.oninput = () => linkInput.setCustomValidity('')
-linkPopup.querySelector('[data-link-action="open"]').onclick = () => {
-  const url = webURL(linkInput.value)
-  if (url) { openNoteLink(url); hideLinkPopup() }
-}
-linkPopup.querySelector('[data-link-action="remove"]').onclick = () => { linkEdit?.(null); hideLinkPopup() }
-document.addEventListener('mousedown', event => {
-  if (!linkPopup.contains(event.target)) hideLinkPopup()
-})
-document.addEventListener('keydown', event => { if (event.key === 'Escape') hideLinkPopup() })
-document.addEventListener('click', event => {
-  const anchor = event.target.closest?.('.tiptap a[href]')
-  if (!anchor || anchor.closest('.link-preview') || !editor) return
-  const pos = editor.view.posAtDOM(anchor, 0)
-  const resolved = editor.state.doc.resolve(pos)
-  const range = [...resolved.marks(), ...(resolved.nodeAfter?.marks || [])].find(mark => mark.type.name === 'link')
-  if (!range) return
-  editor.commands.setTextSelection(pos)
-  editor.commands.extendMarkRange('link')
-  const { from, to } = editor.state.selection
-  linkGesture(event, anchor, url => {
-    const chain = editor.chain().focus().setTextSelection({ from, to })
-    if (url) chain.setLink({ href: url }).run()
-    else chain.unsetLink().run()
-  })
+  hideLinkHover()
+  openNoteLink(url)
 }, true)
 document.addEventListener('auxclick', event => {
   const anchor = event.target.closest?.('.tiptap a[href]')
-  if (anchor && event.button === 1 && !anchor.closest('.link-preview')) linkGesture(event, anchor, null)
+  if (!anchor || event.button !== 1 || anchor.closest('.link-preview')) return
+  const url = webURL(anchor.getAttribute('href') || '')
+  if (!url) return
+  event.preventDefault()
+  event.stopPropagation()
+  hideLinkHover()
+  openNoteLink(url)
 }, true)
 document.addEventListener('dragstart', event => {
   const anchor = event.target.closest?.('.tiptap a[href]')
@@ -121,13 +221,38 @@ document.addEventListener('dragstart', event => {
   event.dataTransfer.effectAllowed = 'copyLink'
   event.stopPropagation()
 }, true)
-const previews = new PreviewCache()
 function webURL(text) {
   try {
     if (/\s/.test(text.trim())) return null
     const url = new URL(text.trim())
     return ['http:', 'https:'].includes(url.protocol) && url.hostname.includes('.') ? url.href : null
   } catch { return null }
+}
+function pastedImage(data) {
+  for (const item of Array.from(data?.items || [])) {
+    if (!item.type?.startsWith('image/')) continue
+    const file = item.getAsFile()
+    if (file) return file
+  }
+  return Array.from(data?.files || []).find(file => file.type?.startsWith('image/')) || null
+}
+function insertPastedImage(source, bookmark) {
+  if (!editor || !source) return
+  let selection
+  try { selection = bookmark.resolve(editor.state.doc) } catch { selection = editor.state.selection }
+  editor.chain().focus().insertContentAt({ from: selection.from, to: selection.to }, {
+    type: 'noteImage',
+    attrs: { src: source, alt: 'Pasted image', width: 72, align: 'left' },
+  }).run()
+}
+function readPastedImage(file, bookmark) {
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (typeof reader.result === 'string' && reader.result.startsWith('data:image/')) {
+      insertPastedImage(reader.result, bookmark)
+    }
+  }
+  reader.readAsDataURL(file)
 }
 function insertPreview(url) {
   return editor.chain().focus().insertContent([
@@ -179,7 +304,33 @@ const LinkPreview = Node.create({
         const pos = getPos()
         if (typeof pos === 'number') editor.chain().focus().deleteRange({ from: pos, to: pos + current.nodeSize }).run()
       }
-      actions.append(back, remove)
+      const edit = document.createElement('button')
+      edit.textContent = 'Edit'
+      edit.onclick = () => {
+        const attrs = current.attrs
+        const title = card.querySelector('.preview-title') || edit
+        beginLinkEdit({
+          anchor: title,
+          url: attrs.url,
+          title: attrs.title || attrs.url,
+          update(nextURL, nextTitle) {
+            const pos = getPos()
+            if (typeof pos !== 'number') return
+            if (!nextURL) {
+              editor.chain().focus().deleteRange({ from: pos, to: pos + current.nodeSize }).run()
+              return
+            }
+            const changedURL = nextURL !== current.attrs.url
+            const updated = changedURL
+              ? { ...current.attrs, url: nextURL, title: nextTitle, description: '', site: '', image: '', video: '' }
+              : { ...current.attrs, title: nextTitle }
+            editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, updated))
+            if (changedURL) send({ type: 'preview', url: nextURL })
+            else draw()
+          },
+        })
+      }
+      actions.append(back, edit, remove)
       dom.append(card, actions)
       function draw(data = {}) {
         if (playing) return
@@ -194,16 +345,11 @@ const LinkPreview = Node.create({
         title.className = 'preview-title'
         title.href = attrs.url
         title.textContent = attrs.title || attrs.url
-        const activate = event => linkGesture(event, title, url => {
-          const pos = getPos()
-          if (typeof pos !== 'number') return
-          if (!url) {
-            editor.chain().focus().insertContentAt({ from: pos, to: pos + current.nodeSize },
-              { type: 'paragraph', content: [{ type: 'text', text: attrs.title || attrs.url }] }).run()
-          } else if (url !== current.attrs.url) {
-            editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { url }))
-          }
-        })
+        const activate = event => {
+          event.preventDefault()
+          event.stopPropagation()
+          openNoteLink(attrs.url)
+        }
         title.onclick = activate
         title.onauxclick = event => { if (event.button === 1) activate(event) }
         text.append(site, title)
@@ -277,6 +423,238 @@ const LinkPreview = Node.create({
         },
       }
     }
+  },
+})
+const NoteImage = Node.create({
+  name: 'noteImage',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  draggable: false,
+  addAttributes() {
+    return {
+      src: { default: '' },
+      alt: { default: 'Screenshot' },
+      title: { default: '' },
+      sourceURL: { default: '' },
+      sourceLabel: { default: '' },
+      width: { default: null },
+      align: { default: 'left' },
+    }
+  },
+  parseHTML() {
+    const readImage = element => {
+      const image = element.matches('img') ? element : element.querySelector('img')
+      const width = Number(element.getAttribute('data-note-width'))
+      return {
+        src: image?.getAttribute('src') || '',
+        alt: image?.getAttribute('alt') || 'Screenshot',
+        title: image?.getAttribute('title') || '',
+        sourceURL: element.getAttribute('data-source-url') || '',
+        sourceLabel: element.getAttribute('data-source-label') || '',
+        width: Number.isFinite(width) && width > 0 ? width : null,
+        align: element.getAttribute('data-note-align') === 'right' ? 'right' : 'left',
+      }
+    }
+    return [
+      { tag: 'span[data-yab-note-image-wrapper]', getAttrs: readImage },
+      { tag: 'img[data-yab-note-image]', getAttrs: readImage },
+      { tag: 'img[src]', getAttrs: readImage },
+    ]
+  },
+  renderHTML({ node }) {
+    const width = Number(node.attrs.width)
+    const attrs = {
+      class: `note-image${node.attrs.align === 'right' ? ' align-right' : ''}`,
+      'data-yab-note-image-wrapper': '',
+      'data-note-align': node.attrs.align === 'right' ? 'right' : 'left',
+      'data-note-width': Number.isFinite(width) && width > 0 ? String(width) : '',
+    }
+    if (Number.isFinite(width) && width > 0) attrs.style = `width: ${Math.max(15, Math.min(100, width))}%`
+    if (node.attrs.sourceURL) attrs['data-source-url'] = node.attrs.sourceURL
+    if (node.attrs.sourceLabel) attrs['data-source-label'] = node.attrs.sourceLabel
+    const imageAttrs = {
+      'data-yab-note-image': '',
+      src: node.attrs.src,
+      alt: node.attrs.alt || 'Screenshot',
+      draggable: 'false',
+    }
+    if (node.attrs.title) imageAttrs.title = node.attrs.title
+    const children = [['span', { class: 'note-image-frame' }, ['img', imageAttrs]]]
+    if (node.attrs.sourceURL || node.attrs.sourceLabel) {
+      const label = node.attrs.sourceLabel || node.attrs.sourceURL
+      const source = node.attrs.sourceURL ? ['a', { href: node.attrs.sourceURL }, label] : label
+      children.push(['span', { class: 'note-image-source' }, 'Source: ', source])
+    }
+    return ['span', attrs, ...children]
+  },
+  addNodeView() {
+    return ({ node, editor, getPos }) => {
+      let current = node
+      let stopResize = null
+      const dom = document.createElement('span')
+      dom.className = 'note-image'
+      dom.dataset.yabNoteImageWrapper = ''
+      dom.contentEditable = 'false'
+      const frame = document.createElement('span')
+      frame.className = 'note-image-frame'
+
+      const image = document.createElement('img')
+      image.dataset.yabNoteImage = ''
+      image.draggable = false
+      image.alt = 'Screenshot'
+
+      const caption = document.createElement('span')
+      caption.className = 'note-image-source'
+      caption.hidden = true
+
+      const handles = document.createElement('span')
+      handles.className = 'note-image-handles'
+      const edgeHandles = document.createElement('span')
+      edgeHandles.className = 'note-image-edges'
+      const beginResize = direction => event => {
+        event.preventDefault()
+        event.stopPropagation()
+        const rect = image.getBoundingClientRect()
+        const parentWidth = dom.parentElement?.getBoundingClientRect().width || editor.view.dom.clientWidth || rect.width
+        if (!parentWidth || !rect.width || !rect.height) return
+        const aspect = rect.width / rect.height
+        const initialWidth = rect.width
+        const startX = event.clientX
+        const startY = event.clientY
+        const horizontalSign = direction.includes('w') ? -1 : 1
+        const verticalSign = direction.includes('n') ? -1 : 1
+        const hasHorizontal = direction.includes('e') || direction.includes('w')
+        const hasVertical = direction.includes('n') || direction.includes('s')
+        let finalWidth = initialWidth
+        let hasMoved = false
+        const updateWidth = move => {
+          const dx = move.clientX - startX
+          const dy = move.clientY - startY
+          if (Math.abs(dx) + Math.abs(dy) < 2) return
+          let delta = 0
+          if (hasHorizontal && hasVertical) delta = (horizontalSign * dx + verticalSign * dy * aspect) / 2
+          else if (hasHorizontal) delta = horizontalSign * dx
+          else delta = verticalSign * dy * aspect
+          const minWidth = Math.min(120, parentWidth)
+          finalWidth = Math.max(minWidth, Math.min(parentWidth, initialWidth + delta))
+          hasMoved = true
+          dom.style.width = `${Math.round(finalWidth / parentWidth * 1000) / 10}%`
+          dom.classList.remove('align-right')
+        }
+        const finish = () => {
+          window.removeEventListener('pointermove', updateWidth)
+          window.removeEventListener('pointerup', finish)
+          window.removeEventListener('pointercancel', finish)
+          stopResize = null
+          const pos = getPos()
+          if (hasMoved && typeof pos === 'number') {
+            editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+              ...current.attrs,
+              width: Math.round(finalWidth / parentWidth * 1000) / 10,
+              align: 'left',
+            }))
+          }
+        }
+        stopResize = finish
+        window.addEventListener('pointermove', updateWidth)
+        window.addEventListener('pointerup', finish, { once: true })
+        window.addEventListener('pointercancel', finish, { once: true })
+      }
+      for (const direction of ['n', 'e', 's', 'w']) {
+        const edge = document.createElement('button')
+        edge.type = 'button'
+        edge.className = `note-image-edge-resize note-image-edge-resize-${direction}`
+        edge.setAttribute('aria-label', `Resize image from ${direction} edge`)
+        edge.title = 'Resize image'
+        edge.addEventListener('pointerdown', beginResize(direction))
+        edgeHandles.append(edge)
+      }
+      for (const direction of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = `note-image-resize note-image-resize-${direction}`
+        button.setAttribute('aria-label', `Resize image from ${direction}`)
+        button.title = 'Resize image'
+        button.addEventListener('pointerdown', beginResize(direction))
+        handles.append(button)
+      }
+      frame.append(image, edgeHandles, handles)
+      dom.append(frame, caption)
+
+      const sync = value => {
+        current = value
+        image.src = value.attrs.src || ''
+        image.alt = value.attrs.alt || 'Screenshot'
+        image.title = value.attrs.title || ''
+        const width = Number(value.attrs.width)
+        dom.style.width = Number.isFinite(width) && width > 0 ? `${Math.max(15, Math.min(100, width))}%` : '100%'
+        dom.dataset.noteWidth = Number.isFinite(width) && width > 0 ? String(width) : ''
+        dom.dataset.noteAlign = 'left'
+        dom.dataset.sourceUrl = value.attrs.sourceURL || ''
+        dom.dataset.sourceLabel = value.attrs.sourceLabel || ''
+        dom.classList.remove('align-right')
+        caption.replaceChildren()
+        caption.hidden = !value.attrs.sourceURL && !value.attrs.sourceLabel
+        if (value.attrs.sourceURL) {
+          const link = document.createElement('a')
+          link.href = value.attrs.sourceURL
+          link.textContent = value.attrs.sourceLabel || value.attrs.sourceURL
+          link.__yabNoteUpdateLink = (url, label) => {
+            const pos = getPos()
+            if (typeof pos !== 'number') return
+            editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+              ...current.attrs,
+              sourceURL: url || '',
+              sourceLabel: label || '',
+            }))
+          }
+          caption.append(document.createTextNode('Source: '), link)
+        } else if (value.attrs.sourceLabel) {
+          caption.append(document.createTextNode('Source: '), document.createTextNode(value.attrs.sourceLabel))
+        }
+      }
+      sync(node)
+
+      return {
+        dom,
+        stopEvent(event) {
+          return !!event.target.closest?.('.note-image-resize, .note-image-source')
+        },
+        ignoreMutation: () => true,
+        update(next) {
+          if (next.type !== current.type) return false
+          sync(next)
+          return true
+        },
+        selectNode() { dom.classList.add('is-selected') },
+        deselectNode() { dom.classList.remove('is-selected') },
+        destroy() {
+          stopResize?.()
+        },
+      }
+    }
+  },
+  markdownTokenName: 'image',
+  parseMarkdown(token, helpers) {
+    if (!token.href) return null
+    return helpers.createNode('noteImage', {
+      src: token.href,
+      alt: token.text || 'Screenshot',
+      title: token.title || '',
+      width: null,
+      align: 'left',
+    })
+  },
+  renderMarkdown(node) {
+    const alt = (node.attrs?.alt || 'Screenshot').replace(/([\\[\]])/g, '\\$1')
+    const src = node.attrs?.src || ''
+    const title = node.attrs?.title ? ` "${node.attrs.title.replace(/"/g, '\\"')}"` : ''
+    const image = `![${alt}](${src}${title})`
+    const url = node.attrs?.sourceURL
+    if (!url) return image
+    const label = (node.attrs?.sourceLabel || url).replace(/([\\[\\]])/g, '\\$1')
+    return url ? `${image}\n\nSource: [${label}](${url})` : node.attrs?.sourceLabel ? `${image}\n\nSource: ${label}` : image
   },
 })
 function draggedURL(data) {
@@ -403,10 +781,10 @@ window.yabNote = {
     editor = new Editor({
       element: document.querySelector('#editor'),
       extensions: [
-        StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false } }),
+        StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] }, link: { openOnClick: false, markdownLinks: true } }),
         TaskList, TaskItem.configure({ nested: true }),
         Table.configure({ resizable: true, lastColumnResizable: true, allowTableNodeSelection: true }), TableRow, TableCell, TableHeader,
-        Markdown, Shortcuts, LinkPreview,
+        Markdown, NoteImage, Shortcuts, LinkPreview,
       ],
       content: initial.doc ? JSON.parse(initial.doc) : initial.html || initial.text ||
         { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 } }] },
@@ -414,6 +792,33 @@ window.yabNote = {
       onBeforeCreate: restoreMarkdown,
       editorProps: {
         attributes: { 'aria-label': 'Note content', spellcheck: 'true' },
+        handlePaste(view, event) {
+          const data = event.clipboardData
+          const file = pastedImage(data)
+          if (file) {
+            event.preventDefault()
+            readPastedImage(file, view.state.selection.getBookmark())
+            return true
+          }
+          const html = data?.getData('text/html') || ''
+          const htmlImage = html && new DOMParser().parseFromString(html, 'text/html').querySelector('img[src^="data:image/"]')
+          if (htmlImage) {
+            event.preventDefault()
+            insertPastedImage(htmlImage.getAttribute('src'), view.state.selection.getBookmark())
+            return true
+          }
+          const plain = data?.getData('text/plain')
+          const url = plain && webURL(plain)
+          if (url && view.state.selection.empty && !view.state.selection.$from.parent.textContent) {
+            event.preventDefault()
+            insertPreview(url)
+            return true
+          }
+          if (!plain || html || !/^(?:#{1,6} |[-*+] |\d+\. |> )|\*\*|~~|\[[^\]]+\]\(https?:\/\/[^)\s]+\)/m.test(plain)) return false
+          event.preventDefault()
+          editor.commands.insertContent(plain, { contentType: 'markdown' })
+          return true
+        },
         handleKeyDown(view, event) {
           if (backspaceBlock(view, event)) return true
           const { empty, $from } = view.state.selection
@@ -438,8 +843,14 @@ window.yabNote = {
           return false
         },
         handleDOMEvents: { click(view, event) {
-          if (event.target.closest('a')) { event.preventDefault(); return true }
-          return false
+          const anchor = event.target.closest?.('a[href]')
+          if (!anchor || anchor.closest('.link-preview')) return false
+          const url = webURL(anchor.getAttribute('href') || '')
+          if (!url) { event.preventDefault(); return true }
+          event.preventDefault()
+          hideLinkHover()
+          openNoteLink(url)
+          return true
         }, dragover(view, event) {
           const types = Array.from(event.dataTransfer?.types || [])
           if (view.dragging || !types.some(type => ['text/uri-list', 'text/plain', 'text/html'].includes(type))) return false
@@ -456,19 +867,6 @@ window.yabNote = {
           editor.chain().focus().insertContentAt(at.pos, [
             { type: 'linkPreview', attrs: { url } }, { type: 'paragraph' },
           ]).run()
-          return true
-        }, paste(view, event) {
-          const data = event.clipboardData
-          const plain = data?.getData('text/plain')
-          const url = plain && webURL(plain)
-          if (url && view.state.selection.empty && !view.state.selection.$from.parent.textContent) {
-            event.preventDefault()
-            insertPreview(url)
-            return true
-          }
-          if (!plain || data.getData('text/html') || !/^(?:#{1,6} |[-*+] |\d+\. |> )|\*\*|~~/m.test(plain)) return false
-          event.preventDefault()
-          editor.commands.insertContent(plain, { contentType: 'markdown' })
           return true
         } },
       },
@@ -505,6 +903,19 @@ window.yabNote = {
     if (!editor || !Array.isArray(blocks)) return
     editor.commands.insertContentAt(editor.state.doc.content.size, [...blocks, { type: 'paragraph' }])
     if (scroll) requestAnimationFrame(() => requestAnimationFrame(() => {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+    }))
+  },
+  appendImage(source, alt, sourceURL, sourceLabel) {
+    if (!editor || !source) return
+    const attrs = { src: source, alt: alt || 'Screenshot', width: 72, align: 'left' }
+    if (sourceURL) attrs.sourceURL = sourceURL
+    if (sourceLabel) attrs.sourceLabel = sourceLabel
+    editor.commands.insertContentAt(editor.state.doc.content.size, [
+      { type: 'paragraph', content: [{ type: 'noteImage', attrs }] },
+      { type: 'paragraph' },
+    ])
+    requestAnimationFrame(() => requestAnimationFrame(() => {
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
     }))
   },
