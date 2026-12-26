@@ -58,9 +58,20 @@ enum NotePage {
 /// Text files opened in Yab become editable note tabs. Markdown keeps its
 /// formatting; other text formats enter as literal lines in the same editor.
 struct TextNoteFile {
+    enum ReadResult {
+        case notText
+        case tooLarge
+        case tooManyLines
+        case document(TextNoteFile)
+    }
+
     let url: URL
     let contents: String
     let isMarkdown: Bool
+
+    static let limitMessage = "Notes imports are limited to 1 MB and 20,000 lines."
+    private static let maximumBytes = 1_048_576
+    private static let maximumLines = 20_000
 
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx"]
     private static let textExtensions: Set<String> = [
@@ -70,20 +81,40 @@ struct TextNoteFile {
         "java", "c", "h", "cc", "cpp", "hpp", "sql", "php", "pl", "r"
     ]
 
-    static func read(_ url: URL) -> TextNoteFile? {
-        guard url.isFileURL else { return nil }
+    static func read(_ url: URL) -> ReadResult {
+        guard url.isFileURL else { return .notText }
         let ext = url.pathExtension.lowercased()
         let markdown = markdownExtensions.contains(ext)
         let type = UTType(filenameExtension: ext)
         guard markdown || textExtensions.contains(ext) || type?.conforms(to: .plainText) == true ||
                 type?.conforms(to: .sourceCode) == true || type?.conforms(to: .json) == true ||
-                type?.conforms(to: .xml) == true,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              var contents = [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian,
+                type?.conforms(to: .xml) == true
+        else { return .notText }
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return .notText }
+        guard size <= maximumBytes else { return .tooLarge }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return .notText }
+        guard data.count <= maximumBytes else { return .tooLarge }
+        guard var contents = [String.Encoding.utf8, .utf16, .utf16LittleEndian, .utf16BigEndian,
                               .windowsCP1252, .isoLatin1].lazy.compactMap({ String(data: data, encoding: $0) }).first
-        else { return nil }
+        else { return .notText }
+
+        var lineCount = 1
+        var previousWasCarriageReturn = false
+        for byte in contents.utf8 {
+            if byte == 0x0D {
+                lineCount += 1
+                previousWasCarriageReturn = true
+            } else if byte == 0x0A {
+                if !previousWasCarriageReturn { lineCount += 1 }
+                previousWasCarriageReturn = false
+            } else {
+                previousWasCarriageReturn = false
+            }
+            if lineCount > maximumLines { return .tooManyLines }
+        }
+
         if contents.first == "\u{FEFF}" { contents.removeFirst() }
-        return TextNoteFile(url: url, contents: contents, isMarkdown: markdown)
+        return .document(TextNoteFile(url: url, contents: contents, isMarkdown: markdown))
     }
 
     @MainActor

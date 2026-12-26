@@ -617,6 +617,19 @@ final class Tab: ObservableObject, Identifiable, Relaying {
     }
 
     func installNote(_ note: TabNote) {
+        if builtPage != nil || sleepingChromium != nil {
+            goSerial &+= 1
+            discard()
+        }
+        routineSheet = nil
+        routineDraft = nil
+        engineURL = nil
+        engineLoading = false
+        engineBack = false
+        engineForward = false
+        pageTheme = nil
+        pageUnderColor = nil
+        carriedEntry = nil
         self.note = note
         address = NotePage.url(id)
         pending = nil

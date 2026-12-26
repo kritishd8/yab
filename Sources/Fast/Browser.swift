@@ -5850,8 +5850,13 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// opens after it come after it.
     /// `userLink`: a person opened this link, for its video on first display.
     func open(_ url: URL, foreground: Bool, atEnd: Bool = false, from source: Tab? = nil, shy: Bool = false, linked: Bool = false, backToSource: Bool = true, into nest: Nest? = nil, rowNow: Bool = false, userLink: Bool = false) -> Tab {
-        if let document = TextNoteFile.read(url) {
+        switch TextNoteFile.read(url) {
+        case .document(let document):
             return openTextNote(document, foreground: foreground, atEnd: atEnd, from: source, shy: shy)
+        case .tooLarge, .tooManyLines:
+            announce(TextNoteFile.limitMessage, mark: "exclamationmark.triangle")
+        case .notText:
+            break
         }
         // An extension's own page is served only to a view built from that
         // extension's configuration.
@@ -5972,7 +5977,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     @discardableResult
     private func openTextNote(_ document: TextNoteFile, foreground: Bool, atEnd: Bool = false,
                               from source: Tab? = nil, shy: Bool = false, reuseActive: Bool = false) -> Tab {
-        if foreground, reuseActive, let active, !active.floating {
+        if foreground, reuseActive, let active, !active.floating, active.note == nil {
             installNote(document.makeNote(), on: active)
             editing = false
             typed = ""
@@ -6093,9 +6098,15 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// the page rather than staying behind as an empty one; otherwise the
     /// page gets a tab of its own, in front.
     func arrive(_ url: URL) {
-        if let document = TextNoteFile.read(url) {
+        switch TextNoteFile.read(url) {
+        case .document(let document):
             _ = openTextNote(document, foreground: true)
             return
+        case .tooLarge, .tooManyLines:
+            announce(TextNoteFile.limitMessage, mark: "exclamationmark.triangle")
+            return
+        case .notText:
+            break
         }
         if let active, active.isBlank, typed.isEmpty, !active.floating {
             active.go(to: url)
@@ -6110,7 +6121,8 @@ final class Browser: NSObject, ObservableObject, Relaying {
     /// a new one behind with ⌘ held or the middle button, in front with ⇧⌘;
     /// and into one in front when the tab you are on is playing in the float.
     func visit(_ url: URL, middle: Bool = false) {
-        if let document = TextNoteFile.read(url) {
+        switch TextNoteFile.read(url) {
+        case .document(let document):
             let event = NSApp.currentEvent
             if let front = Browser.beside(event) ?? (middle ? event?.modifierFlags.contains(.shift) == true : nil) {
                 let opened = openTextNote(document, foreground: front, from: active)
@@ -6119,6 +6131,11 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 _ = openTextNote(document, foreground: true, reuseActive: true)
             }
             return
+        case .tooLarge, .tooManyLines:
+            announce(TextNoteFile.limitMessage, mark: "exclamationmark.triangle")
+            return
+        case .notText:
+            break
         }
         let event = NSApp.currentEvent
         if let front = Browser.beside(event) ?? (middle ? event?.modifierFlags.contains(.shift) == true : nil) {
