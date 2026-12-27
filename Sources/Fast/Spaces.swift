@@ -1553,7 +1553,7 @@ extension Browser {
         let from = spaceID
         let places = moving.map { tab in tabs.firstIndex { $0.id == tab.id } ?? 0 }
         let wasActive = activeID
-        let going = pairs.filter { ids.contains($0.first) && ids.contains($0.second) }
+        let going = pairs.filter { $0.members.allSatisfy(ids.contains) }
         // A folder is in one space only: one all of whose tabs go goes with
         // them, out of a folder that stays; a tab whose folder stays
         // leaves it, as in Arc, and lands loose.
@@ -1589,7 +1589,7 @@ extension Browser {
         // Out of this row: the neighbor where the first of them stood is
         // in front, as after ⌘W, or the field if nothing is left.
         _ = unpick()
-        pairs.removeAll { ids.contains($0.first) || ids.contains($0.second) }
+        pairs.removeAll { $0.members.contains(where: ids.contains) }
         let left = tabs.filter { !ids.contains($0.id) }
         lay(left)
         if let wasActive, ids.contains(wasActive) {
@@ -1762,8 +1762,8 @@ extension Browser {
             row.tabs.append(contentsOf: today)
         }
         row.pairs += going.compactMap { pair in
-            guard let a = map[pair.first], let b = map[pair.second] else { return nil }
-            return Pair(first: a, second: b, share: pair.share, name: pair.name, customMark: pair.customMark)
+            guard pair.members.allSatisfy({ map[$0] != nil }) else { return nil }
+            return pair.remappingTabs(map)
         }
         if row.active.map({ id in !row.tabs.contains { $0.id == id } }) ?? true { row.active = arrived.first?.id }
         parked[target] = row
@@ -1855,6 +1855,7 @@ extension Browser {
         let fresh = Tab(configuration: Web.configuration(store: Spaces.store(for: space)))
         prepare(fresh)
         fresh.restore(url: url, title: tab.title)
+        if let note = tab.note { installNote(TabNote(text: note.saved), on: fresh) }
         fresh.pin = tab.pin
         fresh.name = tab.name
         fresh.kept = tab.kept
@@ -1872,9 +1873,9 @@ extension Browser {
         let ids = Set(move.tabs.map(\.now.id))
         let back = move.tabs.filter { moved in row.tabs.contains { $0 === moved.now } }
         guard !back.isEmpty else { return }
-        let going = row.pairs.filter { ids.contains($0.first) && ids.contains($0.second) }
+        let going = row.pairs.filter { $0.members.allSatisfy(ids.contains) }
         row.tabs.removeAll { ids.contains($0.id) }
-        row.pairs.removeAll { ids.contains($0.first) || ids.contains($0.second) }
+        row.pairs.removeAll { $0.members.contains(where: ids.contains) }
         if let active = row.active, ids.contains(active) { row.active = nil }
         parked[move.to] = row
         writeRow(row.tabs, active: row.active, space: move.to, pairs: row.pairs, now: true)
@@ -1899,8 +1900,8 @@ extension Browser {
         for (tab, at, _) in home { row2.insert(tab, at: min(at, row2.count)) }
         lay(row2)
         pairs += going.compactMap { pair in
-            guard let a = map[pair.first], let b = map[pair.second] else { return nil }
-            return Pair(first: a, second: b, share: pair.share, name: pair.name, customMark: pair.customMark)
+            guard pair.members.allSatisfy({ map[$0] != nil }) else { return nil }
+            return pair.remappingTabs(map)
         }
         if let was = move.wasActive, let tab = home.first(where: { $0.2 == was })?.0 { select(tab) }
         else if !tabs.contains(where: { $0.id == activeID }), let first = tabs.first { select(first) }

@@ -1078,7 +1078,7 @@ extension Browser {
                 let incoming = carried(given)
                 replace(id, in: group, with: incoming)
                 if closingReplaced, let old, pair(of: incoming.id)?.contains(page.id) == true,
-                   pair(of: old.id) == nil { close(old) }
+                   pair(of: old.id) == nil { shut(old) }
             } else {
                 appendPane(given, to: group, beside: page, leading: leading)
             }
@@ -1812,7 +1812,6 @@ extension Browser {
         case .remove:
             leaveSplit(id)
         case .close:
-            if let sheet = tab.routineSheet { Routines.shared.cancelDraft(sheet.routine.id) }
             closeSplitPane(id)
         }
     }
@@ -1820,7 +1819,17 @@ extension Browser {
     /// The split pane's × closes only that tab, including when the split is
     /// pinned or kept. ⌘W uses the group close path separately.
     private func closeSplitPane(_ id: Tab.ID) {
-        guard let tab = tab(id: id), let splitMembers = pair(of: id)?.members else { return }
+        guard let tab = tab(id: id), pair(of: id) != nil else { return }
+        shut([tab], thenClose: { [weak self, weak tab] _ in
+            guard let self, let tab, self.tab(id: id) === tab,
+                  let splitMembers = self.pair(of: id)?.members else { return }
+            if let sheet = tab.routineSheet { Routines.shared.cancelDraft(sheet.routine.id) }
+            self.finishClosingSplitPane(tab, members: splitMembers)
+        })
+    }
+
+    private func finishClosingSplitPane(_ tab: Tab, members splitMembers: [Tab.ID]) {
+        let id = tab.id
         splitHint.leaving = nil
         detachPane(id)
         if tab.pin != nil { unpin(tab) }

@@ -40,11 +40,15 @@ extension Browser {
     /// The pages in `group`, asked whether they may go, then closed: the
     /// hand's way (⌘W, a tab's cross, Close Tab).
     func closeAsking(_ group: [Tab]) {
-        Leaving.each(group) { [weak self] leave in
-            guard leave, let self else { return }
+        closeAsking(group) { [weak self] tabs in self?.close(tabs) }
+    }
+
+    func closeAsking(_ group: [Tab], then close: @escaping ([Tab]) -> Void) {
+        Leaving.each(group) { leave in
+            guard leave else { return }
             let still = group.filter { !$0.gone }
             guard !still.isEmpty else { return }
-            self.close(still)
+            close(still)
         }
     }
 

@@ -168,7 +168,7 @@ extension Browser {
     /// the notice says what a second one does, and a second one within two
     /// seconds does it. Anything else closes at once, as ever. With no tab
     /// in front, an empty window closes, whether normal or private.
-    func shut(_ group: [Tab], byKey: Bool = false) {
+    func shut(_ group: [Tab], byKey: Bool = false, thenClose: (([Tab]) -> Void)? = nil) {
         if group.isEmpty, activeID == nil {
             if closesWindowOnCloseTab {
                 BrowserWindows.shared.window(for: self)?.performClose(nil)
@@ -212,7 +212,10 @@ extension Browser {
         // Put retained tabs down through the same batch close used by kept
         // tabs. Closing each pane separately changes the split under the
         // remaining panes; the batch preserves the group and its membership.
-        func finish() { closeAsking(group) }
+        func finish() {
+            if let thenClose { closeAsking(group, then: thenClose) }
+            else { closeAsking(group) }
+        }
         let calling = Set(group.filter(\.onCall).map(\.id))
         // A page holding something typed asks first (LeavePage.swift).
         guard !calling.isEmpty else { return finish() }
