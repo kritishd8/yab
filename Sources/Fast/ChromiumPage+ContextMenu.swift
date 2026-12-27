@@ -100,6 +100,7 @@ struct ChromiumMenuRow: Equatable {
         case search(String), goTo(URL), lookUp(String), replace(String)
         case back, forward, reload
         case inspect, viewSource
+        case highlightLink
         case selectionCommand(String?), hide, capture, saveMedia(URL), share(URL)
         case sendNote(String, Bool, UUID)
     }
@@ -117,7 +118,8 @@ struct ChromiumMenuRow: Equatable {
     /// `web`: a page of a site, where Capture and Hide Element mean something.
     @MainActor static func rows(for c: ChromiumMenuContext, searchName: String, canGoBack: Bool, canGoForward: Bool,
                      askable: Bool, commands: [SelectionCommand] = [], website: Bool = false,
-                     privateLink: Bool = true, notes: [NoteDestination] = []) -> [ChromiumMenuRow?] {
+                     privateLink: Bool = true, notes: [NoteDestination] = [],
+                     highlight: Bool = false) -> [ChromiumMenuRow?] {
         var out: [ChromiumMenuRow?] = []
         func noteMenu(_ title: String, text: String, link: Bool) -> ChromiumMenuRow {
             let rows = notes.map { ChromiumMenuRow(title: $0.title, id: nil, action: .sendNote(text, link, $0.id)) }
@@ -229,7 +231,9 @@ struct ChromiumMenuRow: Equatable {
                     ChromiumMenuRow(title: "Check Spelling While Typing", id: nil, action: .chrome(ChromiumMenuContext.spellingWhileTyping), checked: on)])])
             }
         } else if Self.words(c.selection) != nil, c.link == nil, c.chrome.contains(ChromiumMenuContext.copy) {
-            section([ChromiumMenuRow(title: "Copy", id: "WKMenuItemIdentifierCopy", action: .chrome(ChromiumMenuContext.copy))])
+            var rows = [ChromiumMenuRow(title: "Copy", id: "WKMenuItemIdentifierCopy", action: .chrome(ChromiumMenuContext.copy))]
+            if highlight, !c.devToolsFrontend { rows.append(ChromiumMenuRow(title: HighlightLink.title, id: HighlightLink.id, action: .highlightLink)) }
+            section(rows)
         }
         if c.link == nil, c.source == nil || c.media == 0, Self.words(c.selection) == nil, !c.editable {
             var rows = [ChromiumMenuRow(title: "Back", id: "WKMenuItemIdentifierGoBack", action: .back, enabled: canGoBack),
@@ -359,7 +363,8 @@ extension ChromiumPage {
                                         canGoBack: canGoBack, canGoForward: canGoForward, askable: !tab.shy,
                                         commands: tab.onSelectionMenu?(tab) ?? [],
                                         website: ["http", "https"].contains(url?.scheme?.lowercased() ?? ""),
-                                        privateLink: !tab.shy, notes: tab.onNoteChoices?(tab) ?? [])
+                                        privateLink: !tab.shy, notes: tab.onNoteChoices?(tab) ?? [],
+                                        highlight: HighlightLink.offered(on: tab))
         guard !rows.isEmpty else { session.answer(nil); return }
         let menu = Self.pageMenu(rows, session: session)
         let translation = tab.onTranslationMenu?(tab) ?? []
@@ -460,6 +465,7 @@ extension ChromiumPage {
         case .copy(let text):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
+        case .highlightLink: tab.onHighlightLink?(tab)
         case .image(let act, let url):
             let flags = NSEvent.modifierFlags
             tab.onImageAct?(tab, act, url, !flags.contains(.command) || flags.contains(.shift))
