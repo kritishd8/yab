@@ -102,6 +102,7 @@ struct SidebarWindowChrome: View {
     @ObservedObject var peek: SidePeek
     let leadingInset: CGFloat
     let barHeight: CGFloat
+    let addressBarFrame: CGRect?
     let backdrop: NSColor?
     @Environment(\.colorScheme) private var scheme
 
@@ -152,15 +153,18 @@ struct SidebarWindowChrome: View {
     }
 
     private func trackedHelm(tab: Tab?, tone: Tone?) -> some View {
+        let frame = addressBarFrame ?? CGRect(
+            x: browser.sideShown + leadingInset, y: 0, width: 0, height: barHeight
+        )
         Helm(browser: browser, tab: browser.splitShown ? tab : nil, reads: false, still: true)
             .environment(\.doorSize, .band)
             .toned(tone)
             .frame(height: Metrics.strip, alignment: .center)
             .modifier(SidebarHelmTrack(
-                sideShown: browser.sideShown,
-                leadingInset: leadingInset,
+                originX: frame.minX,
+                originY: frame.minY,
                 stop: helmStop,
-                rim: AddressBar.rim(barHeight)
+                rim: AddressBar.rim(frame.height)
             ))
             .animation(Reshape.Pace.arrive.animation, value: browser.prefs.sideShut)
     }
@@ -205,6 +209,7 @@ struct SidebarWindowChrome: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: Metrics.strip, alignment: .topLeading)
+        .padding(.top, browser.menuDown)
     }
 }
 
@@ -212,22 +217,22 @@ struct SidebarWindowChrome: View {
 /// leading edge as the sidebar changes width. Once that edge reaches the
 /// fixed sidebar controls, the Helm stops there instead of crossing them.
 private struct SidebarHelmTrack: GeometryEffect {
-    var sideShown: CGFloat
-    var leadingInset: CGFloat
+    var originX: CGFloat
+    var originY: CGFloat
     let stop: CGFloat
     let rim: CGFloat
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(sideShown, leadingInset) }
+        get { AnimatablePair(originX, originY) }
         set {
-            sideShown = newValue.first
-            leadingInset = newValue.second
+            originX = newValue.first
+            originY = newValue.second
         }
     }
 
     func effectValue(size: CGSize) -> ProjectionTransform {
-        let x = max(stop, sideShown + leadingInset + rim)
-        return ProjectionTransform(CGAffineTransform(translationX: x, y: 0))
+        let x = max(stop, originX + rim)
+        return ProjectionTransform(CGAffineTransform(translationX: x, y: originY))
     }
 }
 

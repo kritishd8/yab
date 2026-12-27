@@ -214,7 +214,6 @@ struct SideBar: View {
     /// sidebar's chrome so it stays put while this column moves away.
     private var externalHeaderChrome: Bool {
         browser.prefs.sidebar && prefs.addressBar && browser.flank == .left
-            && !(browser.fieldShowing && browser.active?.isBlank != false)
     }
     /// The column's own doors, none with two side by side: each half has
     /// its own in its band, and a third set here would act on whichever

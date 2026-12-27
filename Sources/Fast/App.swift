@@ -1705,44 +1705,46 @@ struct ContentView: View {
             // field and the panels, which are what the window is about
             // while they are open.
             .overlay { UpdateInkOver(browser: browser, prefs: browser.prefs) }
-            .overlay { leaf {
-                ZStack(alignment: .topLeading) {
-                    // Any omnibox can overlap the sidebar. Its tabs, address
-                    // buttons and resize handle must stay below the field,
-                    // both when drawing and when receiving clicks.
-                    card
-                        .zIndex(browser.fieldShowing ? 0 : 2)
-                    // The field comes and goes with no motion: raised by ⌘T
-                    // or ⌘L it is there whole in the next frame, put away it
-                    // is gone in that one, full and compact alike, as Arc's
-                    // bar (57 ms after the key, no fade, no scale) and
-                    // Raycast's window. A 0.22 s fade in read as slowness
-                    // (row 1091). Held at nil, so a change made inside
-                    // another animation is not faded either.
-                    GeometryReader { space in field(in: space.size) }
-                        .animation(nil, value: browser.fieldShowing)
-                        .zIndex(1)
-                }
-            } }
-            .overlay(alignment: .topLeading) { stillLights }
-            // The left sidebar's lights and door are window chrome whenever
-            // the address bar is above the page. They stay in place while
-            // the column moves offscreen. Hidden-address-bar mode keeps its
-            // existing SidePlate and column-owned header unchanged.
-            .overlay(alignment: .topLeading) {
-                if browser.prefs.sidebar && browser.prefs.addressBar && browser.flank == .left
-                    && !(browser.fieldShowing && browser.active?.isBlank != false) {
-                    SidebarWindowChrome(
-                        browser: browser,
-                        prefs: browser.prefs,
-                        peek: browser.peek,
-                        leadingInset: margins.leading,
-                        barHeight: AddressBar.height(sidebar: true, carded: laid),
-                        backdrop: backdrop
-                    )
-                        .ignoresSafeArea()
+            .overlayPreferenceValue(WindowAddressBarFrame.self) { addressBarAnchor in
+                leaf {
+                    GeometryReader { space in
+                        ZStack(alignment: .topLeading) {
+                            // Any omnibox can overlap the sidebar. Its tabs, address
+                            // buttons and resize handle must stay below the field,
+                            // both when drawing and when receiving clicks.
+                            card
+                                .zIndex(browser.fieldShowing ? 0 : 2)
+                            // The left sidebar's chrome is window-owned when the
+                            // address bar is above the page. It follows that bar's
+                            // measured frame and stays below the command field.
+                            if browser.prefs.sidebar && browser.prefs.addressBar && browser.flank == .left {
+                                SidebarWindowChrome(
+                                    browser: browser,
+                                    prefs: browser.prefs,
+                                    peek: browser.peek,
+                                    leadingInset: margins.leading,
+                                    barHeight: AddressBar.height(sidebar: true, carded: laid),
+                                    addressBarFrame: addressBarAnchor.map { space[$0] },
+                                    backdrop: backdrop
+                                )
+                                .ignoresSafeArea()
+                                .zIndex(browser.fieldShowing ? 1 : 3)
+                            }
+                            // The field comes and goes with no motion: raised by ⌘T
+                            // or ⌘L it is there whole in the next frame, put away it
+                            // is gone in that one, full and compact alike, as Arc's
+                            // bar (57 ms after the key, no fade, no scale) and
+                            // Raycast's window. A 0.22 s fade in read as slowness
+                            // (row 1091). Held at nil, so a change made inside
+                            // another animation is not faded either.
+                            field(in: space.size)
+                                .animation(nil, value: browser.fieldShowing)
+                                .zIndex(browser.fieldShowing ? 2 : 1)
+                        }
+                    }
                 }
             }
+            .overlay(alignment: .topLeading) { stillLights }
             // The downloads button out of its edge while its place is out
             // of sight, and the files flying into it, over the page and the
             // column both, since a file crosses from one to the other.
