@@ -72,6 +72,88 @@ struct SplitPinCloseTests {
         #expect(browser.active === landing)
     }
 
+    @Test func addingToPinnedSplitKeepsNewPanePinned() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let first = browser.open(held, foreground: true)
+        let second = browser.open(page, foreground: false)
+        browser.split(second, with: first)
+        try await settle(browser)
+        browser.pinPair(try #require(browser.pair(of: first.id)))
+
+        let added = browser.open(URL(string: "https://example.test/added")!, foreground: false)
+        browser.split(added, with: first)
+        try await settle(browser)
+
+        let pinned = try #require(browser.pinPair(of: first.id))
+        #expect(pinned.members.count == 3)
+        #expect(pinned.contains(added.id))
+        #expect(added.pin != nil)
+    }
+
+    @Test func addingToPinnedShelfKeepsNewPaneParkedAndDoesNotTakeFocus() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let first = browser.open(held, foreground: true)
+        let second = browser.open(page, foreground: false)
+        browser.split(second, with: first)
+        try await settle(browser)
+        browser.pinPair(try #require(browser.pair(of: first.id)))
+        browser.select(first)
+        try await settle(browser)
+        let focused = browser.activeID
+
+        let added = browser.open(URL(string: "https://example.test/added-to-shelf")!, foreground: false)
+        browser.dropSplit(added, .park(0))
+        try await settle(browser)
+
+        let pinned = try #require(browser.pinPair(of: first.id))
+        #expect(pinned.members.count == 3)
+        #expect(pinned.resting.contains(added.id))
+        #expect(pinned.visible.count == 2)
+        #expect(added.pin != nil)
+        #expect(browser.activeID == focused)
+    }
+
+    @Test func addingToPinnedSplitWakesPanesPutDownEarlier() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let first = browser.open(held, foreground: true)
+        let second = browser.open(page, foreground: false)
+        browser.split(second, with: first)
+        try await settle(browser)
+        browser.pinPair(try #require(browser.pair(of: first.id)))
+        first.restore(url: held, title: "Held")
+        first.pairRest = true
+        browser.select(second)
+
+        let added = browser.open(URL(string: "https://example.test/added")!, foreground: false)
+        browser.split(added, with: second)
+
+        #expect(!first.asleep)
+        #expect(!first.pairRest)
+    }
+
+    @Test func replacingPaneInPinnedSplitKeepsFavoriteMembership() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let first = browser.open(held, foreground: true)
+        let replaced = browser.open(page, foreground: false)
+        browser.split(replaced, with: first)
+        try await settle(browser)
+        browser.pinPair(try #require(browser.pair(of: first.id)))
+
+        let added = browser.open(URL(string: "https://example.test/replacement")!, foreground: false)
+        browser.split(added, with: first, replacingOther: true)
+
+        let pinned = try #require(browser.pinPair(of: first.id))
+        #expect(pinned.members.count == 2)
+        #expect(pinned.contains(added.id))
+        #expect(added.pin != nil)
+        #expect(replaced.pin != nil)
+        #expect(browser.pair(of: replaced.id) == nil)
+    }
+
     /// Keyboard close acts on the focused pinned split even if the caller's
     /// selection contains only part of its panes. This is the failure mode
     /// that made a 3+ pane split close one pane at a time.

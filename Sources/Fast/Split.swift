@@ -881,7 +881,8 @@ extension Browser {
     /// Unlike replacing a pane, adding never evicts an existing one.
     private func appendPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool, parked: Bool = false, parkingSlot: Int = 0) {
         if pinPair(of: page.id) != nil {
-            appendPinnedPane(given, to: group, beside: page, leading: leading)
+            appendPinnedPane(given, to: group, beside: page, leading: leading,
+                             parked: parked, parkingSlot: parkingSlot)
             return
         }
         guard let index = pairs.firstIndex(of: group) else { return }
@@ -921,7 +922,8 @@ extension Browser {
     /// Adding to a pinned split grows the pin group itself. The new page
     /// becomes a pinned member, so it stays in this split after the current
     /// window closes and returns with the group from its saved session.
-    private func appendPinnedPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool) {
+    private func appendPinnedPane(_ given: Tab, to group: Pair, beside page: Tab, leading: Bool,
+                                  parked: Bool = false, parkingSlot: Int = 0) {
         guard pinPair(of: page.id) == group, !group.contains(given.id),
               canCarry(given, beside: page), given.pin == nil, !given.isBlank,
               !Agents.shared.sealed(given) else { return }
@@ -929,27 +931,19 @@ extension Browser {
         settleNow()
         guard let current = pinPair(of: page.id), let index = pairs.firstIndex(of: current),
               let pageIndex = current.members.firstIndex(of: page.id) else { return }
-        given.pin = given.monogram
-        given.kept = false
-        given.nest = nil
-        given.carriedFrom = nil
-        given.carriedPage = nil
-
         var next = current
         var order = current.members
         order.insert(given.id, at: pageIndex + (leading ? 0 : 1))
         next.arrange(order)
-        // Adding to a pin group brings its previously closed members back
-        // alongside the new pane.
-        for id in current.members { tab(id: id)?.pairRest = false }
-        let shared = showsShared(spaceID) && order.allSatisfy { id in
-            guard let member = id == given.id ? given : tab(id: id) else { return false }
-            return Browser.sharable(member)
+        if parked { next.park(given.id, at: parkingSlot) }
+        pin(given, with: order)
+
+        // A visible addition brings previously put-down panes back. A shelf
+        // addition keeps the current view and adds only the new parked pane.
+        if !parked {
+            for id in current.members { tab(id: id)?.pairRest = false }
         }
-        for id in order {
-            guard let member = id == given.id ? given : tab(id: id) else { continue }
-            member.everywhere = shared ? (member.everywhere ?? member.id) : nil
-        }
+        given.pairRest = false
 
         var row = tabs.filter { $0.id != given.id }
         guard let at = row.firstIndex(where: { $0.id == page.id }) else { return }
@@ -965,15 +959,36 @@ extension Browser {
             splitBook.staging = true
             pairs[index] = next
             lay(row)
-            activeID = given.id
+            if !parked { activeID = given.id }
             splitBook.keeping = false
             splitBook.staging = false
             restage()
         }
-        if !given.wake() { given.revive() }
-        given.touch()
+        if !parked {
+            if !given.wake() { given.revive() }
+            given.touch()
+            wakeVisiblePanes(of: given)
+        }
         folderBook.refresh()
         writeSession(now: true)
+    }
+
+    /// A member added to or substituted into a pinned split is a pin too.
+    /// Recompute the shared identity for the complete resulting group.
+    private func pin(_ pane: Tab, with members: [Tab.ID]) {
+        pane.pin = pane.monogram
+        pane.kept = false
+        pane.nest = nil
+        pane.carriedFrom = nil
+        pane.carriedPage = nil
+        let shared = showsShared(spaceID) && members.allSatisfy { id in
+            guard let member = id == pane.id ? pane : tab(id: id) else { return false }
+            return Browser.sharable(member)
+        }
+        for id in members {
+            guard let member = id == pane.id ? pane : tab(id: id) else { continue }
+            member.everywhere = shared ? (member.everywhere ?? member.id) : nil
+        }
     }
 
     /// Move a visible pane within its split. The pair and tab row take the
@@ -1672,6 +1687,10 @@ extension Browser {
     /// `tab` in place of the half `id`, and in front: the half it takes
     /// stays a tab, just after the pair in the row.
     func replace(_ id: Tab.ID, in pair: Pair, with tab: Tab) {
+        if pinPair(of: id) == pair {
+            replacePinnedPane(id, in: pair, with: tab)
+            return
+        }
         if pair.members.count > 2 {
             guard let index = pairs.firstIndex(of: pair), let old = tabs.first(where: { $0.id == id }),
                   canPlace(tab) || !tabs.contains(where: { $0.id == tab.id }) else { return }
@@ -1739,6 +1758,48 @@ extension Browser {
         if !tab.wake() { tab.revive() }
         tab.touch()
         rememberSplit()
+    }
+
+    /// Replacing a pane of a pinned split keeps both the group and the new
+    /// page pinned. The old pin leaves the group as its own pin.
+    private func replacePinnedPane(_ id: Tab.ID, in pair: Pair, with tab: Tab) {
+        guard pinPair(of: id) == pair, let old = self.tab(id: id),
+              tab.id != id, tab.pin == nil, canCarry(tab, beside: old),
+              !tab.isBlank, !Agents.shared.sealed(tab) else { return }
+        settleNow()
+        guard let current = pinPair(of: id), let index = pairs.firstIndex(of: current),
+              let currentOld = self.tab(id: id) else { return }
+
+        var next = current
+        next.unpark(id)
+        if let size = next.sizes?.removeValue(forKey: id) { next.sizes?[tab.id] = size }
+        let members = current.members.map { $0 == id ? tab.id : $0 }
+        next.arrange(members)
+        pin(tab, with: members)
+        currentOld.pairRest = false
+
+        var row = tabs.filter { $0.id != tab.id }
+        guard let at = row.firstIndex(where: { $0.id == id }) else { return }
+        row[at] = tab
+        let last = row.lastIndex { next.contains($0.id) } ?? at
+        row.insert(currentOld, at: last + 1)
+
+        cancelTabEdit()
+        editing = false
+        typed = ""
+        splitBook.keeping = true
+        splitBook.staging = true
+        pairs[index] = next
+        lay(row)
+        activeID = tab.id
+        splitBook.keeping = false
+        splitBook.staging = false
+        restage(from: id)
+        if !tab.wake() { tab.revive() }
+        tab.touch()
+        wakeVisiblePanes(of: tab)
+        folderBook.refresh()
+        writeSession(now: true)
     }
 
     /// The action on a pane's cross, as chosen in Tabs settings.
