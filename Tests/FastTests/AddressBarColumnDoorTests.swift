@@ -3,10 +3,9 @@ import SwiftUI
 import Testing
 @testable import Fast
 
-/// #401: with the column put away its door comes over to the address band,
-/// at the band's end on the column's side. For a column on the right it
-/// stood at the band's start, the window's other side from where the column
-/// comes out.
+/// With the column put away, the left door stays at the window edge when
+/// the address bar is above the page. A right column keeps its door at the
+/// address band's far edge, opposite where the column comes out.
 @MainActor
 @Suite(.serialized)
 struct AddressBarColumnDoorTests {
@@ -28,11 +27,19 @@ struct AddressBarColumnDoorTests {
         browser.lay([tab])
         browser.activeID = tab.id
         let width: CGFloat = 800
-        let host = NSHostingView(rootView: AddressBar(browser: browser, tab: tab, peek: browser.peek,
-                                                     strip: false, height: 36, corner: 0)
-            .frame(width: width, height: 36))
+        let bar = AddressBar(browser: browser, tab: tab, peek: browser.peek,
+                             strip: false, height: 36, corner: 0)
+            .frame(width: width, height: 36)
+        let root: AnyView = right
+            ? AnyView(bar)
+            : AnyView(ZStack(alignment: .topLeading) {
+                bar
+                SidebarWindowChrome(browser: browser, prefs: prefs, peek: browser.peek,
+                                    leadingInset: 0, barHeight: Metrics.strip, backdrop: nil)
+            }.frame(width: width, height: Metrics.strip))
+        let host = NSHostingView(rootView: root)
         let window = NSWindow(contentRect: CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100,
-                                                  width: width, height: 36),
+                                                  width: width, height: Metrics.strip),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -59,7 +66,9 @@ struct AddressBarColumnDoorTests {
         if right {
             #expect(door.minX > width * 0.9)
         } else {
-            #expect(door.maxX < width * 0.1)
+            // The left door now belongs to fixed window chrome, not the
+            // address band. Its position matches the sidebar header.
+            #expect(door.minX < width * 0.1)
         }
     }
 }

@@ -97,12 +97,36 @@ struct AddressBar: View {
         columnDoor && browser.prefs.sidebarButton && !strip && browser.prefs.sideShut && !peek.out
     }
 
+    /// The window owns the leading Helm in left-sidebar, top-address-bar
+    /// mode. It follows the page edge through the window layer, without the
+    /// page's resize carrying it through the fixed lights and sidebar door.
+    private var externalSidebarLead: Bool {
+        browser.prefs.sidebar && browser.prefs.addressBar
+            && browser.flank == .left && columnDoor && !peek.out
+    }
+
+    private var fixedSidebarHelmStart: CGFloat {
+        if browser.prefs.sidebarButton {
+            return ColumnHead.doorX() + Door.Size.header.side + Door.Size.band.gap
+        }
+        return SideBar.margin + Metrics.sideLights + Door.Size.band.gap
+    }
+
+    /// Reserve the window-owned Helm's room in the band. While the column
+    /// is open it begins at the page edge; when shut it begins after the
+    /// fixed sidebar controls.
+    private var externalSidebarLeadWidth: CGFloat {
+        let inset = browser.prefs.sideShut
+            ? max(0, fixedSidebarHelmStart - leadingInset - Self.rim(height)) : 0
+        return inset + Door.Size.band.helm
+    }
+
     /// That door stands at the band's end on the column's side, where the
     /// column's own header has it (ColumnDoor.swift): the start for a
     /// column on the left, the far end for one on the right. At the start
     /// for both, a column on the right was brought out from the window's
     /// other side.
-    private var doorLeads: Bool { hiddenColumn && browser.flank == .left }
+    private var doorLeads: Bool { hiddenColumn && browser.flank == .left && !externalSidebarLead }
     private var doorTrails: Bool { hiddenColumn && browser.flank == .right }
 
     var body: some View {
@@ -118,7 +142,9 @@ struct AddressBar: View {
                 // band alone leaves them where the layout keeps them. With
                 // the sidebar, here only when asked for (Settings ›
                 // Appearance › Back and forward), as Arc's toolbar has them.
-                if helmed || doorLeads {
+                if externalSidebarLead {
+                    Color.clear.frame(width: externalSidebarLeadWidth, height: Door.Size.band.side)
+                } else if helmed || doorLeads {
                     HStack(spacing: Door.Size.band.gap) {
                         if doorLeads {
                             ColumnDoor(browser: browser, prefs: browser.prefs)

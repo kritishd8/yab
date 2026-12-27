@@ -1725,6 +1725,24 @@ struct ContentView: View {
                 }
             } }
             .overlay(alignment: .topLeading) { stillLights }
+            // The left sidebar's lights and door are window chrome whenever
+            // the address bar is above the page. They stay in place while
+            // the column moves offscreen. Hidden-address-bar mode keeps its
+            // existing SidePlate and column-owned header unchanged.
+            .overlay(alignment: .topLeading) {
+                if browser.prefs.sidebar && browser.prefs.addressBar && browser.flank == .left
+                    && !(browser.fieldShowing && browser.active?.isBlank != false) {
+                    SidebarWindowChrome(
+                        browser: browser,
+                        prefs: browser.prefs,
+                        peek: browser.peek,
+                        leadingInset: margins.leading,
+                        barHeight: AddressBar.height(sidebar: true, carded: laid),
+                        backdrop: backdrop
+                    )
+                        .ignoresSafeArea()
+                }
+            }
             // The downloads button out of its edge while its place is out
             // of sight, and the files flying into it, over the page and the
             // column both, since a file crosses from one to the other.
