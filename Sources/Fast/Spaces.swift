@@ -1534,7 +1534,10 @@ extension Browser {
         settleNow()
         cancelTabEdit()
         var ids = Set(picked.map(\.id))
-        for tab in picked { if let other = partner(of: tab) { ids.insert(other.id) } }
+        for tab in picked {
+            if let pair = pair(of: tab.id) { ids.formUnion(pair.members) }
+            else if let other = partner(of: tab) { ids.insert(other.id) }
+        }
         // Nor the shared pins, for a space that has them already.
         let moving = tabs.filter { ids.contains($0.id) && sendable($0) && !pinnedAlready($0, in: target) }
         guard !moving.isEmpty else {
