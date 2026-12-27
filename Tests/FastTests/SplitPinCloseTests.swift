@@ -154,6 +154,30 @@ struct SplitPinCloseTests {
         #expect(browser.pair(of: replaced.id) == nil)
     }
 
+    @Test func replacingPinnedPaneWithKeptTabUsesPinnedCopy() async throws {
+        let (browser, id) = window()
+        defer { forget(id) }
+        let first = browser.open(held, foreground: true)
+        let replaced = browser.open(page, foreground: false)
+        browser.split(replaced, with: first)
+        try await settle(browser)
+        browser.pinPair(try #require(browser.pair(of: first.id)))
+
+        let kept = browser.open(URL(string: "https://example.test/kept")!, foreground: false)
+        kept.kept = true
+        browser.split(kept, with: first, replacingOther: true)
+
+        let pinned = try #require(browser.pinPair(of: first.id))
+        let copyID = try #require(pinned.members.first { $0 != first.id })
+        let copy = try #require(browser.tab(id: copyID))
+        #expect(copy.id != kept.id)
+        #expect(copy.pin != nil)
+        #expect(kept.kept)
+        #expect(browser.pair(of: kept.id) == nil)
+        #expect(replaced.pin != nil)
+        #expect(browser.pair(of: replaced.id) == nil)
+    }
+
     /// Keyboard close acts on the focused pinned split even if the caller's
     /// selection contains only part of its panes. This is the failure mode
     /// that made a 3+ pane split close one pane at a time.

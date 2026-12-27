@@ -1763,8 +1763,11 @@ extension Browser {
     /// Replacing a pane of a pinned split keeps both the group and the new
     /// page pinned. The old pin leaves the group as its own pin.
     private func replacePinnedPane(_ id: Tab.ID, in pair: Pair, with tab: Tab) {
+        // `split` has already checked the source tab before `carried` made
+        // this copy. It is not in the row yet, so `canCarry` cannot accept it.
+        let copy = tab.pin == nil && !tabs.contains { $0.id == tab.id }
         guard pinPair(of: id) == pair, let old = self.tab(id: id),
-              tab.id != id, tab.pin == nil, canCarry(tab, beside: old),
+              tab.id != id, tab.pin == nil, (copy || canCarry(tab, beside: old)),
               !tab.isBlank, !Agents.shared.sealed(tab) else { return }
         settleNow()
         guard let current = pinPair(of: id), let index = pairs.firstIndex(of: current),
