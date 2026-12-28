@@ -1722,8 +1722,6 @@ struct ContentView: View {
                                     browser: browser,
                                     prefs: browser.prefs,
                                     peek: browser.peek,
-                                    leadingInset: margins.leading,
-                                    barHeight: AddressBar.height(sidebar: true, carded: laid),
                                     addressBarFrame: addressBarAnchor.map { space[$0] },
                                     backdrop: backdrop
                                 )
@@ -1997,7 +1995,14 @@ struct ContentView: View {
     /// How tall that room is when there is one: level with the lights
     /// beside the column where they stand, a plain row anywhere else.
     private var shelfHeight: CGFloat {
-        sidebar && !shut && browser.flank == .left ? BookmarkBar.besideLights : BookmarkBar.height
+        sidebar && browser.flank == .left && (!shut || browser.prefs.addressBar)
+            ? BookmarkBar.besideLights : BookmarkBar.height
+    }
+
+    private var shelfLead: CGFloat {
+        let lead = laid ? margins.leading : AddressBar.shelfRim
+        guard shut, browser.flank == .left, browser.prefs.addressBar else { return lead }
+        return max(lead, ColumnHead.helmStart(showSidebarButton: browser.prefs.sidebarButton) - browser.sideShown)
     }
 
     /// The row is up, as a number for `ShelfCarry`.
@@ -2036,7 +2041,7 @@ struct ContentView: View {
             browser: browser, bookmarks: browser.bookmarks,
             height: shelfHeight,
             top: shelfHeight == BookmarkBar.besideLights ? Metrics.strip / 2 - BookmarkBar.row / 2 : (shelfHeight - BookmarkBar.row) / 2,
-            lead: laid ? margins.leading : AddressBar.shelfRim,
+            lead: shelfLead,
             trail: laid ? margins.trailing : AddressBar.shelfRim,
             style: browser.prefs.bookmarkStyle
         )

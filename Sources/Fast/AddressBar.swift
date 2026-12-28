@@ -115,19 +115,13 @@ struct AddressBar: View {
             && browser.flank == .left && columnDoor && !peek.out
     }
 
-    private var fixedSidebarHelmStart: CGFloat {
-        if browser.prefs.sidebarButton {
-            return ColumnHead.doorX() + Door.Size.header.side + Door.Size.band.gap
-        }
-        return SideBar.margin + Metrics.sideLights + Door.Size.band.gap
-    }
-
     /// Reserve the window-owned Helm's room in the band. While the column
     /// is open it begins at the page edge; when shut it begins after the
     /// fixed sidebar controls.
     private var externalSidebarLeadWidth: CGFloat {
+        let stop = ColumnHead.helmStart(showSidebarButton: browser.prefs.sidebarButton)
         let inset = browser.prefs.sideShut
-            ? max(0, fixedSidebarHelmStart - leadingInset - Self.rim(height)) : 0
+            ? max(0, stop - leadingInset - Self.rim(height)) : 0
         return inset + Door.Size.band.helm
     }
 
@@ -154,6 +148,7 @@ struct AddressBar: View {
                 // Appearance › Back and forward), as Arc's toolbar has them.
                 if externalSidebarLead {
                     Color.clear.frame(width: externalSidebarLeadWidth, height: Door.Size.band.side)
+                        .bandControl()
                 } else if helmed || doorLeads {
                     HStack(spacing: Door.Size.band.gap) {
                         if doorLeads {

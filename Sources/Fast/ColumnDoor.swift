@@ -36,6 +36,12 @@ enum ColumnHead {
         green + fromGreen - size.side / 2
     }
 
+    /// First free position after the fixed window controls, in window coordinates.
+    static func helmStart(showSidebarButton: Bool) -> CGFloat {
+        let end = showSidebarButton ? doorX() + Door.Size.header.side : SideBar.margin + Metrics.sideLights
+        return end + Door.Size.band.gap
+    }
+
     /// The narrowest column with everything in the row: the lights, the
     /// door, a gap, back, forward and reload, and the margin. With the
     /// column on the right the lights are over the page (HeadBand) and the
@@ -100,18 +106,9 @@ struct SidebarWindowChrome: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var peek: SidePeek
-    let leadingInset: CGFloat
-    let barHeight: CGFloat
     let addressBarFrame: CGRect?
     let backdrop: NSColor?
     @Environment(\.colorScheme) private var scheme
-
-    private var helmStop: CGFloat {
-        if prefs.sidebarButton {
-            return ColumnHead.doorX() + Door.Size.header.side + Door.Size.band.gap
-        }
-        return SideBar.margin + Metrics.sideLights + Door.Size.band.gap
-    }
 
     private var splitLeadTab: Tab? {
         guard browser.splitShown, let id = browser.stagePair?.first else { return nil }
@@ -152,18 +149,18 @@ struct SidebarWindowChrome: View {
         }
     }
 
-    private func trackedHelm(tab: Tab?, tone: Tone?) -> some View {
-        let frame = addressBarFrame ?? CGRect(
-            x: browser.sideShown + leadingInset, y: 0, width: 0, height: barHeight
-        )
-        Helm(browser: browser, tab: browser.splitShown ? tab : nil, reads: false, still: true)
+    private func trackedHelm(tab: Tab?, tone: Tone?, frame: CGRect) -> some View {
+        // The anchor is in window coordinates. The header already clears the menu.
+        let top = max(0, frame.minY - browser.menuDown)
+        return Helm(browser: browser, tab: browser.splitShown ? tab : nil, reads: false, still: true)
             .environment(\.doorSize, .band)
             .toned(tone)
-            .frame(height: Metrics.strip, alignment: .center)
+            .frame(height: frame.height, alignment: .center)
+            .benchSpot("sidebar helm")
             .modifier(SidebarHelmTrack(
                 originX: frame.minX,
-                originY: frame.minY,
-                stop: helmStop,
+                originY: top,
+                stop: ColumnHead.helmStart(showSidebarButton: prefs.sidebarButton),
                 rim: AddressBar.rim(frame.height)
             ))
             .animation(Reshape.Pace.arrive.animation, value: browser.prefs.sideShut)
@@ -175,11 +172,12 @@ struct SidebarWindowChrome: View {
             // The floating card owns this row while it covers the page. Do
             // not wrap it in the page's Toned context: nil sidebar tones
             // must fall back to the sidebar's own appearance.
-            trackedHelm(tab: toneTab, tone: columnTone)
-        } else if browser.barShown, let tab = toneTab {
+            trackedHelm(tab: toneTab, tone: columnTone,
+                        frame: CGRect(x: 0, y: 0, width: prefs.sideWidth, height: Metrics.strip))
+        } else if browser.barShown, let tab = toneTab, let frame = addressBarFrame {
             // Once the card leaves, the page regains the row's color.
             Toned(tab: tab) { tone in
-                trackedHelm(tab: tab, tone: barTone(tab, tone))
+                trackedHelm(tab: tab, tone: barTone(tab, tone), frame: frame)
             }
         }
     }
