@@ -184,6 +184,11 @@ struct SideFoot: View {
                 FootPlus(browser: browser)
             }
         }
+        .background {
+            if searchFromSidebar {
+                SidebarSearchAnchor(box: nil, id: SidebarSearchMenu.fallbackAnchorID)
+            }
+        }
     }
 }
 

@@ -3192,7 +3192,7 @@ struct ContentView: View {
                 browser.toggleColumn()
             }
         case .sidebarSearch:
-            _ = SidebarSearchMenu.present(browser)
+            return SidebarSearchMenu.present(browser)
         case .bookmarksBar: browser.toggleBookmarkBar()
         case .addressBar: browser.prefs.addressBar.toggle()
         case .extensions: browser.toggleExtensions()

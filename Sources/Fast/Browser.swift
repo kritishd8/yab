@@ -1974,6 +1974,12 @@ final class Browser: NSObject, ObservableObject, Relaying {
 
     func clearHistory(on corner: Toaster? = nil) {
         history.forget()
+        if windowPurpose == .normal {
+            forgetRecentlyClosed()
+            for browser in BrowserWindows.shared.normalBrowsers where browser !== self {
+                browser.forgetRecentlyClosed()
+            }
+        }
         Diary.shared.forgetEverything()
         // What agents found in the places you go, snippets of mail and
         // drafts among it, goes with the record of going there.
@@ -2851,7 +2857,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
                 try? FileManager.default.removeItem(at: file)
                 return
             }
-            let entries = ghosts.suffix(12).map {
+            let entries = ghosts.map {
                 Entry(id: $0.id, url: $0.url.absoluteString, title: $0.title,
                       index: $0.index, at: $0.at, batch: $0.batch)
             }
@@ -5496,6 +5502,9 @@ final class Browser: NSObject, ObservableObject, Relaying {
         ghosts = list
         tidied.removeAll { kept in clearedEmptyFolders[kept] == nil && !ghosts.contains { $0.batch == kept } }
     }
+
+    /// Clearing history also clears the persisted reopen list.
+    private func forgetRecentlyClosed() { keepGhosts([]) }
 
     /// Dragged from one place in the row to another.
     func move(_ tab: Tab, to index: Int) {

@@ -7,9 +7,11 @@ import SwiftUI
 enum SidebarSearchMenu {
     static let key = "sidebar.search.enabled"
     static let anchorID = "yab.sidebar-search"
+    static let fallbackAnchorID = "yab.sidebar-search-fallback"
     static weak var shown: NSMenu?
     static let visibleTabs = 4
     static let visibleClosed = 4
+    static let visibleHistory = 20
 
     static func make(_ browser: Browser) -> NSMenu {
         let menu = NSMenu()
@@ -43,15 +45,21 @@ enum SidebarSearchMenu {
         }
         menu.addItem(.separator())
         menu.addItem(submenu("Chats", mark: "bubble.left") {
-            Chats.shared.all.filter { $0.archived != true }
+            let chats = Chats.shared.all.filter { $0.archived != true }
                 .sorted { $0.updated > $1.updated }
-                .prefix(20).map { chatLine($0, browser: browser) }
+            var rows = chats.prefix(20).map { chatLine($0, browser: browser) }
+            if chats.count > 20 {
+                rows.append(submenu("Show More", mark: "ellipsis") {
+                    chats.dropFirst(20).map { chatLine($0, browser: browser) }
+                })
+            }
+            return rows
         })
         let history = submenu("History", mark: "clock") {
             let visits = browser.history.visits(since: .distantPast)
                 .filter { $0.count > 0 && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
                 .sorted { $0.last > $1.last }
-            var rows: [NSMenuItem] = visits.compactMap { visit in
+            var rows: [NSMenuItem] = visits.prefix(visibleHistory).compactMap { visit in
                 guard let url = URL(string: visit.url) else { return nil }
                 return pageLine(visit.title.isEmpty ? Address.pretty(url) : visit.title, url: url, mark: "clock") {
                     browser.open(url, foreground: true)
@@ -96,7 +104,8 @@ enum SidebarSearchMenu {
     static func present(_ browser: Browser) -> Bool {
         guard let window = NSApp.keyWindow,
               let root = window.contentView,
-              let anchor = descendant(of: root, id: anchorID) else { return false }
+              let anchor = descendant(of: root, id: anchorID)
+                ?? descendant(of: root, id: fallbackAnchorID) else { return false }
         let frame = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         ActionMenu.show(make(browser), in: window, at: NSPoint(x: frame.minX, y: frame.maxY + 4), up: true)
         return true
@@ -214,7 +223,7 @@ struct SidebarSearchButton: View {
             .fill(open ? Palette.wash(on: tone) : (hovering ? Palette.hover(on: tone) : .clear)))
         .onHover { hovering = $0 }
         .keyTip(open ? "" : "Search", keys: Keymap.shared.text(.sidebarSearch), side: .right)
-        .background { SidebarSearchAnchor(box: box) }
+        .background { SidebarSearchAnchor(box: box, id: SidebarSearchMenu.anchorID) }
         .accessibilityLabel("Search tabs and history")
     }
 
@@ -236,13 +245,14 @@ struct SidebarSearchButton: View {
     }
 }
 
-private struct SidebarSearchAnchor: NSViewRepresentable {
-    let box: ViewBox
+struct SidebarSearchAnchor: NSViewRepresentable {
+    let box: ViewBox?
+    let id: String
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        view.identifier = NSUserInterfaceItemIdentifier(SidebarSearchMenu.anchorID)
-        box.view = view
+        view.identifier = NSUserInterfaceItemIdentifier(id)
+        box?.view = view
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { box.view = view }
+    func updateNSView(_ view: NSView, context: Context) { box?.view = view }
 }
