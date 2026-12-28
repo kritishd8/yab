@@ -269,7 +269,6 @@ final class ActionMenuList: ObservableObject {
             }
         } else {
             var candidates: [Line] = []
-            var providerMatches = Set<ObjectIdentifier>()
             func collect(_ source: NSMenu, from: String? = nil, mark: NSImage? = nil) {
                 source.update()
                 _ = ActionMenu.prepare(source)
@@ -280,7 +279,6 @@ final class ActionMenuList: ObservableObject {
                 if let content = source as? ActionMenuSearchContent {
                     let matches = NSMenu()
                     let items = content.searchItems(matching: query)
-                    providerMatches.formUnion(items.map(ObjectIdentifier.init))
                     matches.items = items
                     for line in Self.lines(of: matches, from: from, mark: mark) { candidates.append(line) }
                 }
@@ -288,6 +286,7 @@ final class ActionMenuList: ObservableObject {
             collect(menu, mark: mark)
             if compact, let extra = Self.extras(menu) { collect(extra) }
             var seen = Set<String>()
+            var seenHistoryURLs = Set<String>()
             lines = candidates.compactMap { line -> Line? in
                 let name = line.title.replacingOccurrences(of: "Copy URL", with: "Copy Link")
                     .replacingOccurrences(of: "Close Tab", with: "Close")
@@ -296,10 +295,13 @@ final class ActionMenuList: ObservableObject {
                 let parent = line.from == "Move to Folder" ? "Folder"
                     : line.from == "Move to Space" ? "Space" : line.from ?? ""
                 let identity = name + "\u{0}" + parent
-                let acceptedByProvider = line.item.map { providerMatches.contains(ObjectIdentifier($0)) } ?? false
-                guard (!compact || seen.insert(identity).inserted),
-                      let score = Self.score(line.name + (line.detail.map { " " + $0 } ?? ""), query)
-                        ?? (acceptedByProvider ? 0 : nil) else { return nil }
+                let searchable = line.name + (line.detail.map { " " + $0 } ?? "")
+                    + " " + (line.item?.toolTip ?? "")
+                let historyURL = line.from == "History" ? line.item?.toolTip : nil
+                guard let score = Self.score(searchable, query) else { return nil }
+                if let historyURL, seenHistoryURLs.contains(historyURL) { return nil }
+                guard !compact || seen.insert(identity).inserted else { return nil }
+                if let historyURL { seenHistoryURLs.insert(historyURL) }
                 var found = line
                 found.score = score - (line.from == nil ? 0 : 1)
                 return found

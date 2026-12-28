@@ -162,14 +162,10 @@ enum SidebarSearchMenu {
             }
             let terms = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
             guard !terms.isEmpty else { return [] }
-            let displayed = Set((visits ?? []).prefix(SidebarSearchMenu.visibleHistory).map(\.url))
             return (visits ?? []).compactMap { visit in
                 let title = visit.title.isEmpty ? visit.url : visit.title
-                let foldedTitle = title.lowercased()
                 let searchable = (title + " " + visit.url).lowercased()
-                let titleMatches = terms.allSatisfy(foldedTitle.contains)
                 guard terms.allSatisfy(searchable.contains),
-                      !(displayed.contains(visit.url) && titleMatches),
                       let url = URL(string: visit.url) else { return nil }
                 return pageLine(title, url: url, mark: "clock") { self.browser.open(url, foreground: true) }
             }
