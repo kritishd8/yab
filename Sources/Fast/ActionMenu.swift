@@ -269,6 +269,7 @@ final class ActionMenuList: ObservableObject {
             }
         } else {
             var candidates: [Line] = []
+            var providerMatches = Set<String>()
             func collect(_ source: NSMenu, from: String? = nil, mark: NSImage? = nil) {
                 source.update()
                 _ = ActionMenu.prepare(source)
@@ -279,6 +280,7 @@ final class ActionMenuList: ObservableObject {
                 if let content = source as? ActionMenuSearchContent {
                     let matches = NSMenu()
                     let items = content.searchItems(matching: query)
+                    providerMatches.formUnion(items.map { "\(from ?? "")\u{0}\($0.title)\u{0}\($0.toolTip ?? "")" })
                     matches.items = items
                     for line in Self.lines(of: matches, from: from, mark: mark) { candidates.append(line) }
                 }
@@ -298,7 +300,8 @@ final class ActionMenuList: ObservableObject {
                 let searchable = line.name + (line.detail.map { " " + $0 } ?? "")
                     + " " + (line.item?.toolTip ?? "")
                 let historyURL = line.from == "History" ? line.item?.toolTip : nil
-                guard let score = Self.score(searchable, query) else { return nil }
+                let providerKey = "\(line.from ?? "")\u{0}\(line.title)\u{0}\(line.item?.toolTip ?? "")"
+                guard let score = Self.score(searchable, query) ?? (providerMatches.contains(providerKey) ? 0 : nil) else { return nil }
                 if let historyURL, seenHistoryURLs.contains(historyURL) { return nil }
                 guard !compact || seen.insert(identity).inserted else { return nil }
                 if let historyURL { seenHistoryURLs.insert(historyURL) }
