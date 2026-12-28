@@ -1975,6 +1975,7 @@ final class Browser: NSObject, ObservableObject, Relaying {
     func clearHistory(on corner: Toaster? = nil) {
         history.forget()
         if windowPurpose == .normal {
+            ClosedArchive.clearAll()
             forgetRecentlyClosed()
             for browser in BrowserWindows.shared.normalBrowsers where browser !== self {
                 browser.forgetRecentlyClosed()
@@ -2864,6 +2865,14 @@ final class Browser: NSObject, ObservableObject, Relaying {
             guard let data = try? JSONEncoder().encode(entries) else { return }
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
+        }
+
+        static func clearAll() {
+            let folder = file(windowID: nil).deletingLastPathComponent()
+            guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
+            for file in files where file.lastPathComponent.hasPrefix("recently-closed") && file.pathExtension == "json" {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 

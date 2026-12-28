@@ -23,6 +23,13 @@ protocol ActionMenuContent {
     var menuChanges: AnyPublisher<Void, Never> { get }
 }
 
+/// A submenu can supply a bounded view of its rows normally, then add its
+/// full searchable set only while the parent menu has a query.
+@MainActor
+protocol ActionMenuSearchContent {
+    func searchItems(matching query: String) -> [NSMenuItem]
+}
+
 @MainActor
 protocol ActionMenuItemContent {
     var menuDetail: String? { get }
@@ -268,6 +275,11 @@ final class ActionMenuList: ObservableObject {
                 for line in Self.lines(of: source, from: from, mark: mark) {
                     candidates.append(line)
                     if let submenu = line.submenu { collect(submenu, from: line.title, mark: line.image) }
+                }
+                if let content = source as? ActionMenuSearchContent {
+                    let matches = NSMenu()
+                    matches.items = content.searchItems(matching: query)
+                    for line in Self.lines(of: matches, from: from, mark: mark) { candidates.append(line) }
                 }
             }
             collect(menu, mark: mark)

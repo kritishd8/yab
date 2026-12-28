@@ -55,20 +55,9 @@ enum SidebarSearchMenu {
             }
             return rows
         })
-        let history = submenu("History", mark: "clock") {
-            let visits = browser.history.visits(since: .distantPast)
-                .filter { $0.count > 0 && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
-                .sorted { $0.last > $1.last }
-            var rows: [NSMenuItem] = visits.prefix(visibleHistory).compactMap { visit in
-                guard let url = URL(string: visit.url) else { return nil }
-                return pageLine(visit.title.isEmpty ? Address.pretty(url) : visit.title, url: url, mark: "clock") {
-                    browser.open(url, foreground: true)
-                }
-            }
-            rows.append(.separator())
-            rows.append(line("Search All History…", mark: "magnifyingglass") { browser.openPlace(.history) })
-            return rows
-        }
+        let history = NSMenuItem(title: "History", action: nil, keyEquivalent: "")
+        MenuMark.put("clock", on: history)
+        history.submenu = HistoryMenu(browser)
         if let keys = Keymap.shared.keys(.history) { setShortcut(keys, on: history) }
         menu.addItem(history)
         let bookmarks = bookmarksMenu(browser.bookmarks.roots, browser: browser, title: "Bookmarks")
@@ -129,6 +118,57 @@ enum SidebarSearchMenu {
     private static func setShortcut(_ hotkey: Hotkey, on item: NSMenuItem) {
         item.keyEquivalent = hotkey.key.lowercased()
         item.keyEquivalentModifierMask = hotkey.flags
+    }
+
+    private static func historyRows(_ browser: Browser, limit: Int?) -> [NSMenuItem] {
+        let visits = browser.history.visits(since: .distantPast)
+            .filter { $0.count > 0 && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
+            .sorted { $0.last > $1.last }
+        let shown = limit.map { Array(visits.prefix($0)) } ?? visits
+        var rows: [NSMenuItem] = shown.compactMap { visit in
+            guard let url = URL(string: visit.url) else { return nil }
+            return pageLine(visit.title.isEmpty ? Address.pretty(url) : visit.title, url: url, mark: "clock") {
+                browser.open(url, foreground: true)
+            }
+        }
+        rows.append(.separator())
+        rows.append(line("Search All History…", mark: "magnifyingglass") { browser.openPlace(.history) })
+        return rows
+    }
+
+    private final class HistoryMenu: NSMenu, NSMenuDelegate, ActionMenuSearchContent {
+        private let browser: Browser
+        private var visits: [Visit]?
+
+        init(_ browser: Browser) {
+            self.browser = browser
+            super.init(title: "History")
+            autoenablesItems = false
+            delegate = self
+            items = historyRows(browser, limit: visibleHistory)
+        }
+
+        required init(coder: NSCoder) { fatalError() }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            items = historyRows(browser, limit: visibleHistory)
+        }
+
+        func searchItems(matching query: String) -> [NSMenuItem] {
+            if visits == nil {
+                visits = browser.history.visits(since: .distantPast)
+                    .filter { $0.count > 0 && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
+                    .sorted { $0.last > $1.last }
+            }
+            let terms = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+            guard !terms.isEmpty else { return [] }
+            return (visits ?? []).compactMap { visit in
+                let title = visit.title.isEmpty ? visit.url : visit.title
+                let searchable = (title + " " + visit.url).lowercased()
+                guard terms.allSatisfy(searchable.contains), let url = URL(string: visit.url) else { return nil }
+                return pageLine(title, url: url, mark: "clock") { self.browser.open(url, foreground: true) }
+            }
+        }
     }
 
     /// ActionMenu intentionally omits AppKit section headers. A disabled
