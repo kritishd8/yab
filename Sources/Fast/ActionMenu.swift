@@ -54,6 +54,7 @@ final class ActionMenuList: ObservableObject {
         let keys: String
         let enabled: Bool
         let checked: Bool
+        let heading: Bool
         /// The menu it is in, and where, to perform it.
         let menu: NSMenu
         private let sourceItem: NSMenuItem?
@@ -78,6 +79,7 @@ final class ActionMenuList: ObservableObject {
             self.menu = menu
             let items = menu.items
             sourceItem = items.indices.contains(index) ? items[index] : nil
+            heading = sourceItem?.tag == ActionMenu.headingTag
             self.submenu = submenu
             self.from = from
             self.boundary = boundary
@@ -213,7 +215,7 @@ final class ActionMenuList: ObservableObject {
             let keys = (line.keys as NSString).size(withAttributes: [.font: font]).width
             let tail: CGFloat
             if line.checked { tail = 14 }
-            else if line.submenu != nil { tail = 12 }
+            else if line.submenu != nil { tail = 12 + (line.keys.isEmpty ? 0 : keys + MenuMetrics.iconGap) }
             else if !line.keys.isEmpty { tail = keys }
             else { tail = ((line.from ?? "") as NSString).size(withAttributes: [.font: font]).width }
             // The rendered columns only: no hidden Option actions or spare width.
@@ -677,21 +679,23 @@ struct ActionMenuView: View {
         return HStack(spacing: MenuMetrics.iconGap) {
             // A line with no mark keeps the marks' column, so every title
             // starts in one place, as the Mac's own menus have them.
-            Group {
-                if let emoji = line.emoji {
-                    Text(emoji).font(.system(size: 13))
-                } else if let image = line.image {
-                    Image(nsImage: image)
-                        .renderingMode(image.isTemplate ? .template : .original)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .foregroundStyle(ink)
-                } else {
-                    Color.clear
+            if !line.heading {
+                Group {
+                    if let emoji = line.emoji {
+                        Text(emoji).font(.system(size: 13))
+                    } else if let image = line.image {
+                        Image(nsImage: image)
+                            .renderingMode(image.isTemplate ? .template : .original)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .foregroundStyle(ink)
+                    } else {
+                        Color.clear
+                    }
                 }
+                .frame(width: MenuMetrics.mark, height: MenuMetrics.mark)
             }
-            .frame(width: MenuMetrics.mark, height: MenuMetrics.mark)
             Text(line.name)
                 .foregroundStyle(ink)
                 .lineLimit(1)
@@ -709,18 +713,21 @@ struct ActionMenuView: View {
             // Its own keys; a submenu's line shows where it goes.
             if line.checked {
                 Symbol("checkmark", size: 10, weight: .semibold, side: 14).foregroundStyle(ink)
-            } else if line.submenu != nil {
-                Symbol("chevron.right", size: 9, weight: .semibold, side: 12).foregroundStyle(Palette.muted)
-            } else if !line.keys.isEmpty {
-                Text(line.keys).font(.system(size: 13)).foregroundStyle(Palette.muted)
-                    .fixedSize()
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        list.keyFrames[line.id] = frame
-                    }
-            } else if let from = line.from {
+            } else {
+                if !line.keys.isEmpty {
+                    Text(line.keys).font(.system(size: 13)).foregroundStyle(Palette.muted)
+                        .fixedSize()
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            list.keyFrames[line.id] = frame
+                        }
+                }
+                if line.submenu != nil {
+                    Symbol("chevron.right", size: 9, weight: .semibold, side: 12).foregroundStyle(Palette.muted)
+                } else if line.keys.isEmpty, let from = line.from {
                 Text(from)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(1)
+                }
             }
         }
         .font(.system(size: MenuMetrics.words))
@@ -843,6 +850,7 @@ struct ActionMenuStack: View {
 @MainActor
 enum ActionMenu {
     static let tabSearchActions = "__yab_tab_search_actions__"
+    static let headingTag = 0x5EAD
 
     static func isTab(_ menu: NSMenu) -> Bool {
         menu.items.contains { $0.title == tabSearchActions }
