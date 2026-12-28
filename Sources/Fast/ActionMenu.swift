@@ -269,6 +269,7 @@ final class ActionMenuList: ObservableObject {
             }
         } else {
             var candidates: [Line] = []
+            var providerMatches = Set<ObjectIdentifier>()
             func collect(_ source: NSMenu, from: String? = nil, mark: NSImage? = nil) {
                 source.update()
                 _ = ActionMenu.prepare(source)
@@ -278,7 +279,9 @@ final class ActionMenuList: ObservableObject {
                 }
                 if let content = source as? ActionMenuSearchContent {
                     let matches = NSMenu()
-                    matches.items = content.searchItems(matching: query)
+                    let items = content.searchItems(matching: query)
+                    providerMatches.formUnion(items.map(ObjectIdentifier.init))
+                    matches.items = items
                     for line in Self.lines(of: matches, from: from, mark: mark) { candidates.append(line) }
                 }
             }
@@ -293,8 +296,10 @@ final class ActionMenuList: ObservableObject {
                 let parent = line.from == "Move to Folder" ? "Folder"
                     : line.from == "Move to Space" ? "Space" : line.from ?? ""
                 let identity = name + "\u{0}" + parent
+                let acceptedByProvider = line.item.map { providerMatches.contains(ObjectIdentifier($0)) } ?? false
                 guard (!compact || seen.insert(identity).inserted),
-                      let score = Self.score(line.name + (line.detail.map { " " + $0 } ?? ""), query) else { return nil }
+                      let score = Self.score(line.name + (line.detail.map { " " + $0 } ?? ""), query)
+                        ?? (acceptedByProvider ? 0 : nil) else { return nil }
                 var found = line
                 found.score = score - (line.from == nil ? 0 : 1)
                 return found
