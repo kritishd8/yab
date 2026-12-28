@@ -40,13 +40,20 @@ struct AddressBarColumnDoorTests {
         browser.menuDown = menuDown
         let width: CGFloat = 800
         let barHeight = AddressBar.height(sidebar: true, carded: true)
-        let height = max(Metrics.strip + menuDown, barOrigin.y + barHeight)
-        let bar = AddressBar(browser: browser, tab: tab, peek: browser.peek,
-                             strip: false, height: barHeight, corner: 0)
-            .frame(width: width - barOrigin.x, height: barHeight)
-            .padding(.leading, barOrigin.x)
-            .padding(.top, barOrigin.y)
-            .frame(width: width, height: height, alignment: .topLeading)
+        let height: CGFloat = 300
+        // Use the real hosting boundary. A preference on AddressBar itself
+        // would stay inside PeekSurface and the window would have no Helm.
+        let bar = PeekSurface(browser: browser, front: true, corner: 0, padding: EdgeInsets()) {
+            VStack(spacing: 0) {
+                AddressBar(browser: browser, tab: tab, peek: browser.peek,
+                           strip: false, height: barHeight, corner: 0)
+                Color.clear
+            }
+        }
+        .trackingAddressBar(for: tab.id, height: barHeight, motion: EmptyModifier())
+        .padding(.leading, barOrigin.x)
+        .padding(.top, barOrigin.y)
+        .frame(width: width, height: height, alignment: .topLeading)
         let root: AnyView = right
             ? AnyView(bar)
             : AnyView(bar.overlayPreferenceValue(WindowAddressBarFrame.self) { anchor in

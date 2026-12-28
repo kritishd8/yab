@@ -568,6 +568,37 @@ private struct ShelfCarry: ViewModifier, Animatable {
     }
 }
 
+struct WindowAddressBarFrame: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>?
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+extension PeekSurface {
+    /// Preferences inside the page's NSHostingView cannot reach the window.
+    /// Mark the same band on the outer surface, which already has the page's
+    /// position after the sidebar, bookmarks, chat and Developer Tools.
+    func trackingAddressBar(for id: Tab.ID, height: CGFloat, motion: some ViewModifier) -> some View {
+        background(alignment: .top) {
+            if browser.prefs.sidebar, browser.prefs.addressBar, browser.flank == .left,
+               height > 0, id == (browser.splitShown ? browser.stagePair?.first : browser.activeID) {
+                Sided(preview: browser.splitPreview, laid: browser.side(of: id),
+                      alone: front && browser.stagePair == nil) { side, _ in
+                    if side != .right {
+                        Color.clear
+                            .frame(height: height)
+                            .anchorPreference(key: WindowAddressBarFrame.self, value: .bounds) { $0 }
+                            .modifier(motion)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The address bar's clip: nothing up or down while it is shown, so the bar
 /// carried where it was (`ShelfCarry`), a whole row up as ⌘S brings the
 /// strip back, and the seam of its color under it are drawn whole; cut
@@ -1288,6 +1319,14 @@ struct ContentView: View {
         .animation(browser.spaceWash.turning ? nil : Motion.glide, value: browser.prefs.swatch)
     }
 
+    /// Keep the window's marker and the hosted bar on the same curves.
+    private var bandMotion: some ViewModifier {
+        ShelfCarry(up: browser.shelving ? browser.shelfUp : shelfShown,
+                   shown: shelfShown, shift: shelfShift)
+            .concat(ShelfCarry(up: browser.stripMoving ? browser.stripDown : stripRoom,
+                               shown: stripRoom, shift: stripShift))
+    }
+
     /// A page on its stage, with the address bar over it when there is
     /// one: the whole room, or one of two halves side by side, each with a
     /// bar of its own.
@@ -1340,15 +1379,7 @@ struct ContentView: View {
                 }
                 // Drawn where it was while the bookmarks come or go, and
                 // brought home with the page.
-                .modifier(ShelfCarry(
-                    up: browser.shelving ? browser.shelfUp : shelfShown,
-                    shown: shelfShown, shift: shelfShift
-                ))
-                // The same while ⌘S puts the strip away or brings it back.
-                .modifier(ShelfCarry(
-                    up: browser.stripMoving ? browser.stripDown : stripRoom,
-                    shown: stripRoom, shift: stripShift
-                ))
+                .modifier(bandMotion)
                 .frame(height: showBar ? nil : 0, alignment: .top)
                 .clipShape(BandClip(open: showBar))
                 .opacity(showBar ? 1 : 0)
@@ -1390,6 +1421,7 @@ struct ContentView: View {
         }
         .background { pagePaper(tab).transaction { if browser.splitRooming { $0.animation = nil } } }
         }
+        .trackingAddressBar(for: tab.id, height: barHeight, motion: bandMotion)
         // Where each half is, for a click to say which one it fell in.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { [book = browser.splitBook, id = tab.id] in
             book.frames[id] = $0

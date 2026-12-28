@@ -1,16 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// The window-owned sidebar Helm follows the actual address bar, including
-/// shifts from bookmarks and the page's leading inset.
-struct WindowAddressBarFrame: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>?
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        if let next = nextValue() { value = next }
-    }
-}
-
 /// Only actual controls refuse the native band handle. Anchors follow layout,
 /// including split sizes, extension doors and controls appearing on hover.
 private struct BandControls: PreferenceKey {
@@ -311,9 +301,6 @@ struct AddressBar: View {
         // The whole band, including the empty room beside the site, owns
         // its menu. SteadyMenu lets ordinary clicks and window drags through.
         .steadyMenu(actions: true) { AddressMenu(browser: browser, tab: tab) }
-        .anchorPreference(key: WindowAddressBarFrame.self, value: .bounds) {
-            externalSidebarLead ? $0 : nil
-        }
     }
 
     /// The band taken by the hand: the deck has the half from the first
